@@ -25,7 +25,15 @@
     let inputEl: HTMLInputElement | null = $state(null);
 
     let activity = $derived(retry ? "flashcard" : item.activity);
-    let answer = $derived(item.activity === "meaning-mcq" ? item.meaning : item.word);
+    let isRelation = $derived(activity === "synonym-mcq" || activity === "antonym-mcq");
+    let isMcq = $derived(activity === "meaning-mcq" || activity === "word-mcq" || isRelation);
+    let answer = $derived(
+        item.activity === "meaning-mcq"
+            ? item.meaning
+            : item.activity === "synonym-mcq" || item.activity === "antonym-mcq"
+              ? (item.answer ?? "")
+              : item.word,
+    );
     let hint = $derived.by(() => {
         const target = item.answerForm ?? item.word;
         const shown = Math.min(2, Math.max(1, Math.floor(target.length / 4)));
@@ -128,7 +136,7 @@
                 return true;
             }
         }
-        if ((activity === "meaning-mcq" || activity === "word-mcq") && phase === "ask") {
+        if (isMcq && phase === "ask") {
             const idx = Number(e.key) - 1;
             const opt = item.options?.[idx];
             if (opt) {
@@ -221,8 +229,19 @@
                 <p class="mt-2 hidden text-center text-[11px] text-gray-600 lg:block">Keys 1 · 2 · 3</p>
             {/if}
         {/if}
-    {:else if activity === "meaning-mcq" || activity === "word-mcq"}
-        {#if activity === "meaning-mcq"}
+    {:else if isMcq}
+        {#if isRelation}
+            <p class="text-[13px] text-gray-500">
+                {activity === "synonym-mcq"
+                    ? "Which word is closest in meaning to"
+                    : "Which word means the opposite of"}
+            </p>
+            <h2 class="mt-1 text-[1.5rem] font-semibold capitalize tracking-tight text-white">
+                {item.word}
+                <span class="ml-1 align-middle text-[11px] font-semibold uppercase tracking-wide text-brand">{item.pos}</span>
+            </h2>
+            <p class="mt-1 text-[13px] leading-relaxed text-gray-500">{item.meaning}</p>
+        {:else if activity === "meaning-mcq"}
             <p class="text-[13px] text-gray-500">What does this word mean?</p>
             <h2 class="mt-1 text-[1.5rem] font-semibold capitalize tracking-tight text-white">
                 {item.word}
@@ -257,7 +276,7 @@
                                 {i + 1}
                             {/if}
                         </span>
-                        <span class={activity === "word-mcq" ? "font-semibold capitalize" : ""}>{option}</span>
+                        <span class={activity === "word-mcq" || isRelation ? "font-semibold capitalize" : ""}>{option}</span>
                     </button>
                 </li>
             {/each}
@@ -336,14 +355,32 @@
             <p class="text-[14px] font-semibold {wasCorrect ? 'text-emerald-300' : 'text-red-300'}">
                 {#if wasCorrect}
                     {hintUsed ? "Correct, with a hint" : "Correct!"}
+                {:else if isRelation}
+                    Not quite. It's <span class="capitalize">{answer}</span>
                 {:else}
                     Not quite. It's <span class="capitalize">{item.answerForm ?? item.word}</span>
                 {/if}
             </p>
-            {#if !wasCorrect || activity === "word-mcq" || activity === "fill-blank"}
+            {#if !wasCorrect || activity === "word-mcq" || activity === "fill-blank" || isRelation}
                 <p class="mt-1 text-[13px] leading-relaxed text-gray-300">
                     <span class="font-semibold capitalize text-white">{item.word}</span>: {item.meaning}
                 </p>
+            {/if}
+            {#if isRelation && (item.synonyms?.length || item.antonyms?.length)}
+                <dl class="mt-2 space-y-1 text-[12px] leading-relaxed">
+                    {#if item.synonyms?.length}
+                        <div class="flex gap-1.5">
+                            <dt class="shrink-0 font-semibold text-brand-bright">Similar:</dt>
+                            <dd class="text-gray-300">{item.synonyms.join(", ")}</dd>
+                        </div>
+                    {/if}
+                    {#if item.antonyms?.length}
+                        <div class="flex gap-1.5">
+                            <dt class="shrink-0 font-semibold text-amber-200">Opposite:</dt>
+                            <dd class="text-gray-300">{item.antonyms.join(", ")}</dd>
+                        </div>
+                    {/if}
+                </dl>
             {/if}
             {#if item.example && activity !== "fill-blank"}
                 <p class="mt-2 border-l-2 border-white/10 pl-3 text-[12px] italic text-gray-400">{item.example}</p>

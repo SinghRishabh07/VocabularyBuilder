@@ -2,22 +2,16 @@
     import { Toaster } from "svelte-sonner";
     import favicon from "$lib/assets/favicon.svg";
     import "../app.css";
-    import {
-        BookOpen,
-        Home,
-        Library,
-        Plus,
-        User,
-        ScanText,
-        Brain,
-    } from "@lucide/svelte";
+    import { BookOpen } from "@lucide/svelte";
     import { browser } from "$app/environment";
-    import { goto, invalidateAll } from "$app/navigation";
+    import { invalidateAll } from "$app/navigation";
     import { toast } from "svelte-sonner";
     import { page } from "$app/state";
     import type { PublicUser } from "$lib/types";
     import { dicebearAvatarUrl, imgReferrerPolicy } from "$lib/avatarUrl";
     import AppBottomNav from "$lib/components/AppBottomNav.svelte";
+    import NavMoreMenu from "$lib/components/NavMoreMenu.svelte";
+    import { activeNavItem, PRIMARY_NAV } from "$lib/navigation";
 
     let currentPath = $derived(page.url.pathname);
     let { data, children } = $props<{
@@ -55,8 +49,10 @@
     /** Full-bleed auth-focused shell: no redundant top “Sign in” on the login screen */
     let hidePublicChrome = $derived(isLanding && !user);
 
+    let activeNav = $derived(activeNavItem(currentPath));
+
     function topLinkClass(href: string) {
-        const active = currentPath === href;
+        const active = activeNav.href === href;
         const base =
             "rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors duration-200";
         return active
@@ -66,10 +62,6 @@
 
     function logoHref() {
         return user ? "/dashboard" : "/";
-    }
-
-    function goFocusSearch() {
-        void goto("/dashboard?focus=search");
     }
 </script>
 
@@ -108,44 +100,19 @@
             class="hidden lg:flex flex-1 items-center justify-center gap-0.5 min-w-0"
             aria-label="Sections"
         >
-            <a href="/dashboard" class={topLinkClass("/dashboard")}>
-                <span class="inline-flex items-center gap-1.5">
-                    <Home size={14} strokeWidth={2} aria-hidden="true" />
-                    Home
-                </span>
-            </a>
-            <a href="/vocabulary" class={topLinkClass("/vocabulary")}>
-                <span class="inline-flex items-center gap-1.5">
-                    <Library size={14} strokeWidth={2} aria-hidden="true" />
-                    Collection
-                </span>
-            </a>
-            <button
-                type="button"
-                onclick={goFocusSearch}
-                class={`${topLinkClass("")} inline-flex items-center gap-1.5 border-0 bg-transparent cursor-pointer font-[inherit]`}
-            >
-                <Plus size={14} strokeWidth={2} aria-hidden="true" />
-                Add Word
-            </button>
-            <a href="/analyze" class={topLinkClass("/analyze")}>
-                <span class="inline-flex items-center gap-1.5">
-                    <ScanText size={14} strokeWidth={2} aria-hidden="true" />
-                    Analyze
-                </span>
-            </a>
-            <a href="/revise" class={topLinkClass("/revise")}>
-                <span class="inline-flex items-center gap-1.5">
-                    <Brain size={14} strokeWidth={2} aria-hidden="true" />
-                    Revise
-                </span>
-            </a>
-            <a href="/profile" class={topLinkClass("/profile")}>
-                <span class="inline-flex items-center gap-1.5">
-                    <User size={14} strokeWidth={2} aria-hidden="true" />
-                    Profile
-                </span>
-            </a>
+            {#each PRIMARY_NAV as item (item.href)}
+                <a
+                    href={item.href}
+                    class={topLinkClass(item.href)}
+                    aria-current={activeNav.href === item.href ? "page" : undefined}
+                >
+                    <span class="inline-flex items-center gap-1.5">
+                        <item.icon size={14} strokeWidth={2} />
+                        {item.label}
+                    </span>
+                </a>
+            {/each}
+            <NavMoreMenu activeHref={activeNav.href} active={activeNav.inMore} />
         </nav>
 
         <a
@@ -159,7 +126,9 @@
                 width={34}
                 height={34}
                 referrerpolicy={imgReferrerPolicy}
-                class="h-[34px] w-[34px] rounded-full border border-white/10 object-cover"
+                class="h-[34px] w-[34px] rounded-full border object-cover {activeNav.href === '/profile'
+                    ? 'border-brand ring-2 ring-brand/40'
+                    : 'border-white/10'}"
                 loading="eager"
                 decoding="async"
             />

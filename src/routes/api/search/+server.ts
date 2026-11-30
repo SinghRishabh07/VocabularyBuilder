@@ -1,4 +1,5 @@
 import { prisma } from "$lib/prisma";
+import { normalizeWord } from "$lib/server/words";
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 
@@ -30,7 +31,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 			);
 		}
 
-		const normalized = word.toLowerCase().trim();
+		const normalized = normalizeWord(word) ?? word.toLowerCase().trim();
 
 		const existingWord = await prisma.word.findUnique({
 			where: {
@@ -54,7 +55,12 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 				allMeanings: existingWord.meanings.map((m) => ({
 					pos: m.type,
 					definitions: m.dictionaryMeaning ? [m.dictionaryMeaning] : [],
+					examples: m.examples
+						.map((e) => e.dictionaryExample)
+						.filter((e): e is string => Boolean(e)),
 				})),
+				synonyms: existingWord.synonyms ?? [],
+				antonyms: existingWord.antonyms ?? [],
 			};
 			return json({
 				status: "success",

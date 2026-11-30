@@ -58,7 +58,7 @@ export function tokenize(sentences: string[]): Token[] {
 }
 
 /** Common irregular inflections → base form (only needed for basic words). */
-const IRREGULAR: Record<string, string> = {
+export const IRREGULAR: Record<string, string> = {
 	ran: "run", went: "go", gone: "go", took: "take", taken: "take", made: "make",
 	came: "come", saw: "see", seen: "see", gave: "give", given: "give", told: "tell",
 	found: "find", knew: "know", known: "know", thought: "think", brought: "bring",

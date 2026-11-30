@@ -5,8 +5,26 @@ import {
 	SESSION_COOKIE
 } from "$lib/server/auth";
 
-const PROTECTED_PREFIXES = ["/dashboard", "/vocabulary", "/profile", "/progress", "/analyze", "/revise"];
-const PROTECTED_API_PREFIXES = ["/api/words", "/api/search", "/api/analyze", "/api/review", "/api/user"];
+const PROTECTED_PREFIXES = [
+	"/dashboard",
+	"/vocabulary",
+	"/profile",
+	"/progress",
+	"/analyze",
+	"/revise",
+	"/word-of-the-day",
+	"/article",
+	"/bulk-lookup",
+];
+const PROTECTED_API_PREFIXES = [
+	"/api/words",
+	"/api/search",
+	"/api/lookup",
+	"/api/analyze",
+	"/api/review",
+	"/api/user",
+	"/api/daily",
+];
 
 function isProtectedPath(pathname: string): boolean {
 	if (PROTECTED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {

@@ -43,6 +43,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		if (result.skipped.length) {
 			return json({ error: "Word already exists in vocabulary" }, { status: 409 });
 		}
+		if (result.failed.length) {
+			return json({ error: "Failed to save word" }, { status: 500 });
+		}
 		return json(result.created[0]);
 	} catch (err) {
 		console.error("POST /api/words:", err);

@@ -11,7 +11,9 @@
 		"prepare": "svelte-kit sync && prisma generate",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-		"generate:pwa-icons": "node scripts/generate-pwa-icons.mjs"
+		"generate:pwa-icons": "node scripts/generate-pwa-icons.mjs",
+		"test": "vitest run",
+		"test:watch": "vitest"
 	},
 	"devDependencies": {
 		"@resvg/resvg-js": "^2.6.2",
@@ -28,7 +30,8 @@
 		"svelte-check": "^4.4.2",
 		"tailwindcss": "^4.2.1",
 		"typescript": "^5.9.3",
-		"vite": "^7.3.1"
+		"vite": "^7.3.1",
+		"vitest": "^3.2.7"
 	},
 	"dependencies": {
 		"@anthropic-ai/sdk": "1.6.0",

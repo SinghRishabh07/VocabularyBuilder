@@ -1,6 +1,6 @@
 import { json } from "@sveltejs/kit";
 import { prisma } from "$lib/prisma";
-import { buildSession, SESSION_SIZES, type ReviewMode } from "$lib/server/review";
+import { buildSession, REVIEW_MODES, SESSION_SIZES, type ReviewMode } from "$lib/server/review";
 import type { RequestHandler } from "./$types";
 
 /** Start a revision session: returns the queue of activities to work through. */
@@ -15,7 +15,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	} catch {
 		// empty body → defaults
 	}
-	const mode: ReviewMode = body.mode === "flashcards" ? "flashcards" : "smart";
+	const mode: ReviewMode = REVIEW_MODES.includes(body.mode as ReviewMode) ? (body.mode as ReviewMode) : "smart";
 	const size = SESSION_SIZES.includes(body.size as (typeof SESSION_SIZES)[number])
 		? (body.size as number)
 		: 10;
@@ -24,7 +24,12 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		const items = await buildSession(locals.user.id, mode, size);
 		if (!items.length) {
 			return json(
-				{ error: "Add a few words to your collection first — then come back to revise them." },
+				{
+					error:
+						mode === "relations"
+							? "None of your words have synonyms or antonyms yet. Save a few more words, or try Smart mix."
+							: "Add a few words to your collection first — then come back to revise them.",
+				},
 				{ status: 400 },
 			);
 		}

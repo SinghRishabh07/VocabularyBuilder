@@ -12,20 +12,24 @@
         ScanText,
         Brain,
         ChevronRight,
+        Sparkles,
+        Newspaper,
     } from "@lucide/svelte";
     import type {
         SearchResult,
-        DictEntry,
         SearchWordResponse,
         AddWordPayload,
     } from "$lib/types";
     import RecentWordRow from "$lib/components/RecentWordRow.svelte";
+    import WordRelations from "$lib/components/WordRelations.svelte";
     import { splitPersonalNote } from "$lib/personalNoteSplit";
     import { toast } from "svelte-sonner";
 
     type DashboardRecent = {
         word: string;
         createdAt: Date;
+        synonyms?: string[];
+        antonyms?: string[];
         meanings: {
             dictionaryMeaning: string | null;
             type: string;
@@ -38,7 +42,11 @@
     };
 
     let { data } = $props<{
-        data: { recentWords: DashboardRecent[]; readyToRevise: number };
+        data: {
+            recentWords: DashboardRecent[];
+            readyToRevise: number;
+            todaysWord: string | null;
+        };
     }>();
 
     let searchQuery = $state("");
@@ -46,6 +54,8 @@
     let isLoading = $state(false);
     let isSavingWord = $state(false);
     let error = $state("");
+    /** A dictionary says the search was a misspelling of this word */
+    let suggestion = $state<string | null>(null);
     let searchResult = $state<SearchResult>(null);
     let isInVocab = $state(false);
 
@@ -83,6 +93,16 @@
     afterNavigate(async ({ to }) => {
         if (!browser || !to) return;
         if (to.url.pathname !== "/dashboard") return;
+        // ?q=word — e.g. tapping a synonym chip — runs the lookup directly
+        const q = to.url.searchParams.get("q");
+        if (q) {
+            searchQuery = q;
+            const clean = new URL(to.url.href);
+            clean.searchParams.delete("q");
+            await goto(`${clean.pathname}${clean.search}`, { replaceState: true, noScroll: true });
+            void handleSearch();
+            return;
+        }
         if (to.url.searchParams.get("focus") !== "search") return;
         await tick();
         searchInput?.focus();
@@ -97,6 +117,7 @@
 
         isLoading = true;
         error = "";
+        suggestion = null;
         searchResult = null;
         isInVocab = false;
 
@@ -123,33 +144,28 @@
                 return;
             }
 
+            // Dictionary entry + synonyms/antonyms, fetched server-side
             const response = await fetch(
-                `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(wordToSearch)}`,
+                `/api/lookup?word=${encodeURIComponent(wordToSearch)}`,
             );
+            const lookup = (await response
+                .json()
+                .catch(() => null)) as SearchWordResponse | null;
 
-            if (!response.ok) {
+            if (response.status === 404) {
+                // Not a failure of the app — just not a word we can find
+                error = lookup?.message ?? "We couldn't find this word. Please check the spelling.";
+                suggestion = lookup?.suggestion ?? null;
+                return;
+            }
+            if (!response.ok || !lookup?.data) {
                 throw new Error(
-                    "Word not found in the dictionary. Please check your spelling.",
+                    lookup?.message ??
+                        "Word not found in the dictionary. Please check your spelling.",
                 );
             }
 
-            const apiData = (await response.json()) as DictEntry[];
-            const entry = apiData[0];
-
-            searchResult = {
-                word: entry.word,
-                allMeanings: entry.meanings.map((m) => ({
-                    pos: m.partOfSpeech,
-                    definitions: m.definitions
-                        .slice(0, 2)
-                        .map((d) => d.definition),
-                    // Saved with the word — used for fill-in-the-blank revision
-                    examples: m.definitions
-                        .map((d) => d.example)
-                        .filter((e): e is string => Boolean(e))
-                        .slice(0, 1),
-                })),
-            };
+            searchResult = lookup.data;
             isInVocab = false;
             persistRecent(wordToSearch);
         } catch (err: unknown) {
@@ -180,6 +196,8 @@
                 definitions: m.definitions,
                 examples: m.examples,
             })),
+            synonyms: searchResult.synonyms,
+            antonyms: searchResult.antonyms,
         };
 
         isSavingWord = true;
@@ -270,6 +288,11 @@
             </div>
         </form>
 
+        <p class="mt-2 px-1 text-[12px] text-gray-500">
+            Have a list of words?
+            <a href="/bulk-lookup" class="font-medium text-brand hover:text-brand-bright">Look them all up at once</a>
+        </p>
+
         {#if recentSearches.length > 0}
             <div class="mt-3 flex flex-wrap gap-2">
                 {#each recentSearches as term}
@@ -291,7 +314,18 @@
                     role="alert"
                 >
                     <CircleAlert size={18} class="mt-0.5 shrink-0" strokeWidth={2} />
-                    <p class="flex-1 pr-8 leading-snug">{error}</p>
+                    <div class="flex-1 pr-8">
+                        <p class="leading-snug">{error}</p>
+                        {#if suggestion}
+                            <button
+                                type="button"
+                                onclick={() => applyChip(suggestion!)}
+                                class="mt-2 rounded-lg border border-red-300/20 px-2.5 py-1 text-[13px] font-medium text-red-100 transition hover:bg-red-500/10"
+                            >
+                                Look up “{suggestion}”
+                            </button>
+                        {/if}
+                    </div>
                 </div>
                 <button
                     type="button"
@@ -319,9 +353,20 @@
                     <div
                         class="mb-4 flex flex-col gap-3 pr-10 sm:flex-row sm:items-center sm:justify-between"
                     >
-                        <h2 class="text-xl font-semibold capitalize tracking-tight text-white md:text-[1.375rem]">
-                            {searchResult.word}
-                        </h2>
+                        <div class="min-w-0">
+                            <h2 class="text-xl font-semibold capitalize tracking-tight text-white md:text-[1.375rem]">
+                                {searchResult.word}
+                            </h2>
+                            {#if searchResult.baseForm}
+                                <p class="mt-0.5 text-[12px] text-gray-500">
+                                    Base form:
+                                    <a
+                                        href={`/dashboard?q=${encodeURIComponent(searchResult.baseForm)}`}
+                                        class="font-medium text-brand hover:text-brand-bright">{searchResult.baseForm}</a
+                                    >
+                                </p>
+                            {/if}
+                        </div>
 
                         {#if isInVocab}
                             <div
@@ -371,14 +416,66 @@
                                         </li>
                                     {/each}
                                 </ul>
+                                {#if meaning.examples?.length}
+                                    <p class="mt-2 border-l-2 border-white/10 pl-3 text-[13px] italic leading-relaxed text-gray-400">
+                                        {meaning.examples[0]}
+                                    </p>
+                                {/if}
                             </div>
                         {/each}
                     </div>
+
+                    {#if searchResult.source && searchResult.source !== "dictionaryapi"}
+                        <p class="mt-4 text-[11px] text-gray-600">
+                            Definitions from {searchResult.source === "wiktionary" ? "Wiktionary" : "WordNet / Wiktionary (via Datamuse)"}
+                        </p>
+                    {/if}
+
+                    {#if searchResult.synonyms?.length || searchResult.antonyms?.length}
+                        <div class="mt-5 border-t border-white/[0.06] pt-4">
+                            <WordRelations
+                                synonyms={searchResult.synonyms}
+                                antonyms={searchResult.antonyms}
+                            />
+                        </div>
+                    {/if}
                 </div>
             {/if}
         </div>
 
         <div class="mt-6 grid grid-cols-2 gap-2.5">
+            <a
+                href="/word-of-the-day"
+                class="group flex min-h-[4.5rem] flex-col justify-between rounded-xl border border-brand/20 bg-brand/[0.06] p-3 transition-colors hover:border-brand/35 hover:bg-brand/[0.1] touch-manipulation"
+            >
+                <span class="flex items-center justify-between">
+                    <Sparkles size={18} class="text-brand" strokeWidth={2} aria-hidden="true" />
+                    <ChevronRight size={16} class="text-gray-600 transition group-hover:text-gray-400" aria-hidden="true" />
+                </span>
+                <span class="min-w-0">
+                    <span class="block text-[14px] font-semibold text-gray-100">Word of the day</span>
+                    <span class="block truncate text-[12px] text-gray-500">
+                        {#if data.todaysWord}
+                            Today: <span class="font-medium capitalize text-brand-bright">{data.todaysWord}</span>
+                        {:else}
+                            Discover today's word
+                        {/if}
+                    </span>
+                </span>
+            </a>
+            <a
+                href="/article"
+                class="group flex min-h-[4.5rem] flex-col justify-between rounded-xl border border-white/[0.06] bg-white/[0.03] p-3 transition-colors hover:border-brand/25 hover:bg-brand/[0.06] touch-manipulation"
+            >
+                <span class="flex items-center justify-between">
+                    <Newspaper size={18} class="text-brand" strokeWidth={2} aria-hidden="true" />
+                    <ChevronRight size={16} class="text-gray-600 transition group-hover:text-gray-400" aria-hidden="true" />
+                </span>
+                <span>
+                    <span class="block text-[14px] font-semibold text-gray-100">Daily article</span>
+                    <span class="block text-[12px] text-gray-500">Read & find new words</span>
+                </span>
+            </a>
             <a
                 href="/analyze"
                 class="group flex min-h-[4.5rem] flex-col justify-between rounded-xl border border-white/[0.06] bg-white/[0.03] p-3 transition-colors hover:border-brand/25 hover:bg-brand/[0.06] touch-manipulation"
@@ -549,6 +646,14 @@
                         {/if}
                     </div>
                 {/each}
+                {#if selectedRecent.synonyms?.length || selectedRecent.antonyms?.length}
+                    <div class="rounded-xl border border-white/[0.06] bg-[var(--surface-2)] p-4">
+                        <WordRelations
+                            synonyms={selectedRecent.synonyms}
+                            antonyms={selectedRecent.antonyms}
+                        />
+                    </div>
+                {/if}
             </div>
         </div>
     </div>

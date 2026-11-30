@@ -12,6 +12,7 @@
     import { toast } from "svelte-sonner";
     import DeleteModal from "$lib/components/DeleteModal.svelte";
     import EditWordModal from "$lib/components/EditWordModal.svelte";
+    import WordRelations from "$lib/components/WordRelations.svelte";
     import { splitPersonalNote } from "$lib/personalNoteSplit";
 
     let { data } = $props<{ data: { data: VocabularyWord[] } }>();
@@ -83,10 +84,38 @@
         }).format(d);
     }
 
+    let relationsLoadingId = $state<string | null>(null);
+
     function openDetail(e: Event, item: VocabularyWord) {
         e.stopPropagation();
         selectedWord = item;
         wordDetailOpen = true;
+        if (!item.relationsFetched) void loadRelations(item.id);
+    }
+
+    /** Words saved before synonyms/antonyms existed are looked up on first view. */
+    async function loadRelations(id: string) {
+        relationsLoadingId = id;
+        try {
+            const res = await fetch(`/api/words/${id}/relations`, { method: "POST" });
+            if (!res.ok) return;
+            const r = (await res.json()) as {
+                synonyms: string[];
+                antonyms: string[];
+                relationsFetched: boolean;
+            };
+            const patch = {
+                synonyms: r.synonyms,
+                antonyms: r.antonyms,
+                relationsFetched: r.relationsFetched,
+            };
+            words = words.map((w) => (w.id === id ? { ...w, ...patch } : w));
+            if (selectedWord?.id === id) selectedWord = { ...selectedWord, ...patch };
+        } catch {
+            /* relations are optional — the sheet still works without them */
+        } finally {
+            if (relationsLoadingId === id) relationsLoadingId = null;
+        }
     }
 
     function closeDetail() {
@@ -502,6 +531,17 @@
                             {/if}
                         </div>
                     {/each}
+
+                    {#if relationsLoadingId === sw.id || sw.synonyms.length || sw.antonyms.length || sw.relationsFetched}
+                        <div class="rounded-xl border border-white/[0.06] bg-[var(--surface-2)] p-4">
+                            <WordRelations
+                                synonyms={sw.synonyms}
+                                antonyms={sw.antonyms}
+                                loading={relationsLoadingId === sw.id}
+                                showEmpty
+                            />
+                        </div>
+                    {/if}
                 </div>
             </div>
         </div>
