@@ -17,17 +17,31 @@ export async function analyzeParagraph(
 	input: string,
 	fetchFn: typeof fetch = fetch,
 ): Promise<AnalyzeResponse> {
-	const text = normalizeText(input);
-	const sentences = splitSentences(text);
-	const tokens = tokenize(sentences);
-	const maxWords = maxWordsFor(tokens.length);
-
 	const saved = await prisma.word.findMany({
 		where: { userId },
 		select: { word: true },
 		orderBy: { createdAt: "desc" },
 	});
 	const excluded = new Set(saved.map((w) => w.word.toLowerCase()));
+	return extractVocabulary(input, { excluded, fetchFn });
+}
+
+/**
+ * Pick vocabulary worth learning from any text (paragraph analyzer, Daily
+ * Article). AI engine when configured, dictionary engine otherwise / on error.
+ */
+export async function extractVocabulary(
+	input: string,
+	{
+		excluded = new Set<string>(),
+		maxWords,
+		fetchFn = fetch,
+	}: { excluded?: Set<string>; maxWords?: number; fetchFn?: typeof fetch } = {},
+): Promise<AnalyzeResponse> {
+	const text = normalizeText(input);
+	const sentences = splitSentences(text);
+	const tokens = tokenize(sentences);
+	maxWords ??= maxWordsFor(tokens.length);
 
 	if (aiAnalyzerEnabled()) {
 		try {

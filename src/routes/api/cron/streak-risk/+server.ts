@@ -1,6 +1,5 @@
-import { timingSafeEqual } from "node:crypto";
-import { env } from "$env/dynamic/private";
 import { json } from "@sveltejs/kit";
+import { cronAuthError } from "$lib/server/cronAuth";
 import { sendStreakRiskEmail } from "$lib/server/email";
 import { prisma } from "$lib/prisma";
 import { countByDateFromCreatedRows, currentStreak } from "$lib/server/progressStats";
@@ -10,13 +9,6 @@ import type { RequestHandler } from "./$types";
 const UTC_REMINDER_HOUR_START = 18;
 /** Only recent activity matters for the current streak; bounds the query. */
 const LOOKBACK_DAYS = 400;
-
-function secretMatches(given: string | null, expected: string): boolean {
-	if (!given) return false;
-	const a = Buffer.from(given);
-	const b = Buffer.from(expected);
-	return a.length === b.length && timingSafeEqual(a, b);
-}
 
 /**
  * Call from an external scheduler (Vercel Cron, GitHub Actions, crontab) once per
@@ -29,16 +21,8 @@ function secretMatches(given: string | null, expected: string): boolean {
  * fails, the claim is released so the next hourly run retries.
  */
 const handler: RequestHandler = async ({ request, url }) => {
-	const expected = env.CRON_SECRET?.trim();
-	if (!expected) {
-		console.error("[cron] CRON_SECRET is not set — streak reminders are disabled");
-		return json({ error: "Server misconfigured: CRON_SECRET is not set" }, { status: 500 });
-	}
-	const auth = request.headers.get("authorization");
-	const bearer = auth?.startsWith("Bearer ") ? auth.slice(7).trim() : null;
-	if (!secretMatches(bearer || url.searchParams.get("key"), expected)) {
-		return json({ error: "Unauthorized" }, { status: 401 });
-	}
+	const denied = cronAuthError(request, url, "streak reminders");
+	if (denied) return denied;
 
 	const now = new Date();
 	const hourUtc = now.getUTCHours();

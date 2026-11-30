@@ -1,6 +1,7 @@
 import { prisma } from "$lib/prisma";
 import { splitPersonalNote } from "$lib/personalNoteSplit";
 import { countByDateFromCreatedRows, currentStreak } from "$lib/server/progressStats";
+import { ensureWordRelations } from "$lib/server/relations";
 import {
 	MASTERED_INTERVAL,
 	STRUGGLING_MAX_INTERVAL,
@@ -10,11 +11,25 @@ import {
 } from "$lib/server/srs";
 import type { PosKey, ReviewActivity, ReviewItem, ReviewOverview } from "$lib/types";
 
-export type ReviewMode = "smart" | "flashcards";
+/** smart = mixed activities · flashcards = recall only · relations = synonyms & antonyms */
+export type ReviewMode = "smart" | "flashcards" | "relations";
+export const REVIEW_MODES: readonly ReviewMode[] = ["smart", "flashcards", "relations"];
 export const SESSION_SIZES = [5, 10, 20] as const;
 const NEW_WORDS_PER_SESSION = 4;
 const MIN_WORDS_FOR_MCQ = 4;
 const MAX_MEANING_LEN = 160;
+/** Chance that an eligible word gets a synonym/antonym question in smart mode */
+const RELATION_CHANCE = 0.3;
+/** Words without relations looked up just-in-time when a session starts */
+const ENRICH_PER_SESSION = 8;
+/** Never hold up a session longer than this for lookups (they finish in the background) */
+const ENRICH_BUDGET_MS = 3000;
+
+function enrichWithinBudget(userId: string, ids: string[]): Promise<unknown> {
+	if (!ids.length) return Promise.resolve();
+	const work = ensureWordRelations(userId, ids, { limit: ENRICH_PER_SESSION }).catch(() => null);
+	return Promise.race([work, new Promise((r) => setTimeout(r, ENRICH_BUDGET_MS))]);
+}
 
 type Candidate = PriorityInput & { id: string; word: string };
 type Reason = ReviewItem["reason"];
@@ -91,9 +106,96 @@ function chooseActivity(
 	return Math.random() < 0.5 ? "word-mcq" : "meaning-mcq";
 }
 
+export type RelationKind = "synonym-mcq" | "antonym-mcq";
+const ANSWER_FROM_TOP = 3;
+
+type RelationTarget = { word: string; synonyms: string[]; antonyms: string[] };
+
+/**
+ * Wrong-answer candidates for a relation question, safest first:
+ *  1. the user's other saved words, then
+ *  2. those words' synonyms.
+ * Any saved word whose word/synonyms/antonyms overlap the target's is skipped
+ * entirely — it's too close in meaning to be an unambiguous wrong answer.
+ */
+export function relationDistractors(
+	target: RelationTarget,
+	others: RelationTarget[],
+): string[][] {
+	const near = new Set([target.word, ...target.synonyms, ...target.antonyms].map((w) => w.toLowerCase()));
+	const heads: string[] = [];
+	const related: string[] = [];
+	for (const o of others) {
+		if (o.word === target.word) continue;
+		const group = [o.word, ...o.synonyms, ...o.antonyms].map((w) => w.toLowerCase());
+		if (group.some((w) => near.has(w))) continue;
+		heads.push(o.word);
+		related.push(...o.synonyms);
+	}
+	return [heads, related];
+}
+
+/**
+ * Multiple-choice question about a word's synonyms or antonyms.
+ *
+ * Wrong options never come from the word's own synonym/antonym lists, except
+ * one deliberate trap: an antonym in a synonym question (and vice versa) —
+ * that tests the *relationship*, not just familiarity with the words.
+ * `distractorTiers` are used in order (each tier shuffled).
+ * Returns null when there aren't enough safe distractors.
+ */
+export function buildRelationQuestion(
+	target: RelationTarget,
+	kind: RelationKind,
+	distractorTiers: string[][],
+	rand: () => number = Math.random,
+): { answer: string; options: string[] } | null {
+	const correctList = kind === "synonym-mcq" ? target.synonyms : target.antonyms;
+	const trapList = kind === "synonym-mcq" ? target.antonyms : target.synonyms;
+	if (!correctList.length) return null;
+
+	// Lists are ordered best-first; answers come from the top few so they're recognisable
+	const answerPool = correctList.slice(0, ANSWER_FROM_TOP);
+	const answer = answerPool[Math.floor(rand() * answerPool.length)]!;
+	const related = new Set([target.word, ...target.synonyms, ...target.antonyms].map((w) => w.toLowerCase()));
+	const wrong: string[] = [];
+	if (trapList.length) wrong.push(trapList[Math.floor(rand() * trapList.length)]!);
+
+	const seen = new Set([...related, ...wrong]);
+	for (const w of distractorTiers.flatMap((tier) => shuffleWith(tier, rand))) {
+		if (wrong.length >= 3) break;
+		const lw = w.toLowerCase();
+		// Skip anything related to the target, including other forms of the word itself
+		if (seen.has(lw) || lw.startsWith(target.word.slice(0, 5).toLowerCase())) continue;
+		seen.add(lw);
+		wrong.push(w);
+	}
+	if (wrong.length < 3) return null;
+	return { answer, options: shuffleWith([answer, ...wrong], rand) };
+}
+
+function shuffleWith<T>(arr: T[], rand: () => number): T[] {
+	const a = [...arr];
+	for (let i = a.length - 1; i > 0; i--) {
+		const j = Math.floor(rand() * (i + 1));
+		[a[i], a[j]] = [a[j]!, a[i]!];
+	}
+	return a;
+}
+
+function pickRelationKind(d: { synonyms: string[]; antonyms: string[] }): RelationKind | null {
+	const kinds: RelationKind[] = [];
+	if (d.synonyms.length) kinds.push("synonym-mcq");
+	if (d.antonyms.length) kinds.push("antonym-mcq");
+	if (!kinds.length) return null;
+	return kinds[Math.floor(Math.random() * kinds.length)]!;
+}
+
 type Detail = {
 	id: string;
 	word: string;
+	synonyms: string[];
+	antonyms: string[];
 	meanings: {
 		type: PosKey;
 		dictionaryMeaning: string | null;
@@ -147,9 +249,26 @@ export async function buildSession(
 	size: number,
 	now: Date = new Date(),
 ): Promise<ReviewItem[]> {
+	if (mode === "relations") {
+		// Look up relations for a few older words first so they can take part
+		const missing = await prisma.word.findMany({
+			where: { userId, relationsFetchedAt: null, synonyms: { isEmpty: true }, antonyms: { isEmpty: true } },
+			select: { id: true },
+			orderBy: { createdAt: "desc" },
+			take: ENRICH_PER_SESSION,
+		});
+		await enrichWithinBudget(userId, missing.map((m) => m.id));
+	}
+
 	// Lightweight scheduling fields for every word; full details only for what we use
 	const all: Candidate[] = await prisma.word.findMany({
-		where: { userId, meanings: { some: {} } },
+		where: {
+			userId,
+			meanings: { some: {} },
+			...(mode === "relations"
+				? { OR: [{ synonyms: { isEmpty: false } }, { antonyms: { isEmpty: false } }] }
+				: {}),
+		},
 		select: {
 			id: true,
 			word: true,
@@ -167,6 +286,11 @@ export async function buildSession(
 
 	const picked = pickWords(all, size, now);
 	const pickedIds = new Set(picked.map((p) => p.c.id));
+
+	if (mode === "smart") {
+		// Best-effort: older words get synonyms/antonyms so they can have relation questions
+		await enrichWithinBudget(userId, [...pickedIds]);
+	}
 	const distractorIds = shuffle(all.filter((w) => !pickedIds.has(w.id)))
 		.slice(0, 40)
 		.map((w) => w.id);
@@ -176,6 +300,8 @@ export async function buildSession(
 		select: {
 			id: true,
 			word: true,
+			synonyms: true,
+			antonyms: true,
 			meanings: {
 				orderBy: { id: "asc" },
 				select: {
@@ -201,8 +327,19 @@ export async function buildSession(
 		const pm = d && primaryMeaning(d);
 		if (!d || !pm) continue;
 		const cloze = findCloze(d);
-		const activity: ReviewActivity =
+		let activity: ReviewActivity =
 			mode === "flashcards" ? "flashcard" : chooseActivity(c, reason, canMcq, Boolean(cloze));
+
+		let relationQ: { answer: string; options: string[] } | null = null;
+		const kind = pickRelationKind(d);
+		if (kind && (mode === "relations" || (mode === "smart" && Math.random() < RELATION_CHANCE))) {
+			relationQ = buildRelationQuestion(d, kind, relationDistractors(d, details));
+			if (relationQ) activity = kind;
+		}
+		if (mode === "relations" && !relationQ) {
+			// Not enough distractors yet (tiny collection) — fall back to a regular question
+			activity = canMcq ? "meaning-mcq" : "flashcard";
+		}
 
 		const item: ReviewItem = {
 			wordId: d.id,
@@ -213,8 +350,13 @@ export async function buildSession(
 			reason,
 			example: cloze?.example ?? anyExample(d),
 		};
+		if (d.synonyms.length) item.synonyms = d.synonyms.slice(0, 6);
+		if (d.antonyms.length) item.antonyms = d.antonyms.slice(0, 6);
 
-		if (activity === "meaning-mcq" || activity === "word-mcq") {
+		if (relationQ) {
+			item.answer = relationQ.answer;
+			item.options = relationQ.options;
+		} else if (activity === "meaning-mcq" || activity === "word-mcq") {
 			// Prefer distractors with the same part of speech — makes guessing harder
 			const others = shuffle(pool.filter((p) => p.id !== d.id && p.pm.meaning !== pm.meaning));
 			others.sort((a, b) => Number(b.pm.pos === pm.pos) - Number(a.pm.pos === pm.pos));

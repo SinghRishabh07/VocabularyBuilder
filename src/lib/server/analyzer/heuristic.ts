@@ -10,6 +10,7 @@
  */
 import type { DictEntry } from "$lib/types";
 import type { AnalyzedWord, PosKey } from "$lib/types";
+import { mapLimit } from "$lib/server/async";
 import { lookupWord } from "$lib/server/dictionary";
 import {
 	baseFormCandidates,
@@ -147,19 +148,6 @@ function pickSense(
 	return best;
 }
 
-async function mapLimit<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R>): Promise<R[]> {
-	const results: R[] = new Array(items.length);
-	let next = 0;
-	async function worker() {
-		while (next < items.length) {
-			const i = next++;
-			results[i] = await fn(items[i]!);
-		}
-	}
-	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-	return results;
-}
-
 /**
  * Resolve the dictionary base form (prefer an existing base form, else the
  * surface form). When the inflected form has its own entry ("provisions" =
@@ -174,11 +162,12 @@ async function resolveEntry(
 		? [surface]
 		: [...baseFormCandidates(surface), surface];
 	for (const t of tries) {
-		const entries = await lookupWord(t, fetchFn);
+		// Quick mode: probing candidate forms must not burn the rate-limited last-resort source
+		const entries = await lookupWord(t, fetchFn, { thorough: false });
 		if (!entries) continue;
 		const lemma = entries[0]!.word.toLowerCase() || t;
 		const surfaceEntries =
-			t !== surface ? ((await lookupWord(surface, fetchFn).catch(() => null)) ?? []) : [];
+			t !== surface ? ((await lookupWord(surface, fetchFn, { thorough: false }).catch(() => null)) ?? []) : [];
 		return { lemma, entries, surfaceEntries };
 	}
 	return null;

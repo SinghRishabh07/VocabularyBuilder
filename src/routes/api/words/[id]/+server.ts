@@ -1,4 +1,5 @@
 import { prisma } from "$lib/prisma";
+import { cleanRelations } from "$lib/server/relations";
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 
@@ -32,17 +33,21 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 		const body = (await request.json()) as {
 			isFavorite?: boolean;
 			meanings?: MeaningPatch[];
+			synonyms?: unknown;
+			antonyms?: unknown;
 		};
 
 		const hasFavorite = typeof body?.isFavorite === "boolean";
 		const hasMeanings =
 			Array.isArray(body?.meanings) && body.meanings.length > 0;
+		const hasSynonyms = Array.isArray(body?.synonyms);
+		const hasAntonyms = Array.isArray(body?.antonyms);
 
-		if (!hasFavorite && !hasMeanings) {
+		if (!hasFavorite && !hasMeanings && !hasSynonyms && !hasAntonyms) {
 			return json(
 				{
 					error:
-						"Send isFavorite (boolean) and/or a non-empty meanings array",
+						"Send isFavorite (boolean), a non-empty meanings array, and/or synonyms/antonyms arrays",
 				},
 				{ status: 400 },
 			);
@@ -50,7 +55,7 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 
 		const owned = await prisma.word.findFirst({
 			where: { id, userId: locals.user.id },
-			select: { id: true },
+			select: { id: true, word: true },
 		});
 
 		if (!owned) {
@@ -121,6 +126,15 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 					}
 				}
 			}
+		}
+
+		if (hasSynonyms || hasAntonyms) {
+			const data: { synonyms?: string[]; antonyms?: string[]; relationsFetchedAt: Date } = {
+				relationsFetchedAt: new Date(),
+			};
+			if (hasSynonyms) data.synonyms = cleanRelations(body.synonyms, owned.word);
+			if (hasAntonyms) data.antonyms = cleanRelations(body.antonyms, owned.word);
+			await prisma.word.update({ where: { id }, data });
 		}
 
 		if (hasFavorite) {

@@ -1,4 +1,6 @@
 import { prisma } from "$lib/prisma";
+import { isUniqueViolation } from "$lib/server/daily";
+import { cleanRelations } from "$lib/server/relations";
 import { getVocabularyLevelInfo } from "$lib/server/vocabularyLevel";
 import type { AddWordPayload, PosKey, SaveWordsResponse } from "$lib/types";
 
@@ -14,7 +16,13 @@ export function toPartOfSpeech(pos: string | undefined | null): PosKey {
 
 export function normalizeWord(w: unknown): string | null {
 	if (typeof w !== "string") return null;
-	const n = w.toLowerCase().trim().replace(/\s+/g, " ");
+	const n = w
+		.normalize("NFC")
+		.replace(/[‘’ʼ`]/g, "'")
+		.replace(/[‐‑–—]/g, "-")
+		.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, "") // "word." · "“word”" · "1. word"
+		.toLowerCase()
+		.replace(/\s+/g, " ");
 	if (!n || n.length > MAX_WORD_LEN) return null;
 	if (!/^\p{L}[\p{L}' .-]*$/u.test(n)) return null;
 	return n;
@@ -31,8 +39,20 @@ function isValidPayload(p: unknown): p is AddWordPayload {
 	return Boolean(x) && typeof x.word === "string" && Array.isArray(x.meanings);
 }
 
-function isUniqueViolation(err: unknown): boolean {
-	return (err as { code?: string })?.code === "P2002";
+/**
+ * Synonyms/antonyms from a payload. `fetched` is true when the client sent
+ * either list (even empty = "we looked, there are none"); otherwise the word is
+ * enriched lazily later (see ensureWordRelations).
+ */
+export function relationsFromPayload(p: AddWordPayload): {
+	synonyms: string[];
+	antonyms: string[];
+	fetched: boolean;
+} {
+	const fetched = Array.isArray(p.synonyms) || Array.isArray(p.antonyms);
+	const synonyms = cleanRelations(p.synonyms, p.word);
+	const antonyms = cleanRelations(p.antonyms, p.word).filter((a) => !synonyms.includes(a));
+	return { synonyms, antonyms, fetched };
 }
 
 /**
@@ -68,13 +88,18 @@ export async function saveWordsForUser(
 
 	const totalBefore = await prisma.word.count({ where: { userId } });
 	const created: SaveWordsResponse["created"] = [];
+	const failed: string[] = [];
 
 	for (const p of toCreate) {
 		try {
+			const rel = relationsFromPayload(p);
 			const row = await prisma.word.create({
 				data: {
 					word: p.word,
 					userId,
+					synonyms: rel.synonyms,
+					antonyms: rel.antonyms,
+					relationsFetchedAt: rel.fetched ? new Date() : null,
 					meanings: {
 						create: p.meanings.slice(0, 10).map((m) => {
 							const dictionaryExample = clip(m.examples?.[0]);
@@ -97,8 +122,13 @@ export async function saveWordsForUser(
 			created.push(row);
 		} catch (err) {
 			// Concurrent request saved the same word first — treat as a duplicate
-			if (isUniqueViolation(err)) skipped.push(p.word);
-			else throw err;
+			if (isUniqueViolation(err)) {
+				skipped.push(p.word);
+			} else {
+				// Don't let one bad word lose the rest of the batch
+				console.error(`saveWordsForUser: failed to save "${p.word}":`, err);
+				failed.push(p.word);
+			}
 		}
 	}
 
@@ -113,5 +143,5 @@ export async function saveWordsForUser(
 		}
 	}
 
-	return { created, skipped, invalid };
+	return { created, skipped, invalid, failed };
 }
