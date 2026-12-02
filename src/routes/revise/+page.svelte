@@ -14,6 +14,7 @@
         Target,
         CircleAlert,
         ArrowLeftRight,
+        MessageSquareQuote,
     } from "@lucide/svelte";
     import { toast } from "svelte-sonner";
     import ReviewQuestion from "$lib/components/ReviewQuestion.svelte";
@@ -26,7 +27,7 @@
     type Outcome = { item: ReviewItem; grade: ReviewGrade; correct: boolean };
 
     let stage = $state<Stage>("overview");
-    let mode = $state<"smart" | "flashcards" | "relations">("smart");
+    let mode = $state<"smart" | "flashcards" | "relations" | "idioms">("smart");
     let size = $state<5 | 10 | 20>(10);
     let starting = $state(false);
     let startError = $state("");
@@ -257,6 +258,9 @@
                                 </button>
                                 <button type="button" class={chipClass(mode === "relations")} onclick={() => (mode = "relations")} aria-pressed={mode === "relations"}>
                                     <span class="inline-flex items-center gap-1.5"><ArrowLeftRight size={13} aria-hidden="true" /> Synonyms & antonyms</span>
+                                </button>
+                                <button type="button" class={chipClass(mode === "idioms")} onclick={() => (mode = "idioms")} aria-pressed={mode === "idioms"}>
+                                    <span class="inline-flex items-center gap-1.5"><MessageSquareQuote size={13} aria-hidden="true" /> Idioms & phrases</span>
                                 </button>
                             </div>
                         </div>

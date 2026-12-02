@@ -13,6 +13,14 @@ enum PartOfSpeech {
   verb
   adjective
   adverb
+  /// Sentence-level idioms, proverbs and set phrases ("the ball is in your court")
+  phrase
+}
+
+/// What a vocabulary entry is. Existing rows are words.
+enum WordKind {
+  word
+  idiom
 }
 
 model User {
@@ -36,6 +44,7 @@ model User {
   words          Word[]
   reviewSessions ReviewSession[]
   dailyWords     DailyWord[]
+  dailyIdioms    DailyIdioms[]
 }
 
 model Session {
@@ -54,6 +63,8 @@ model Word {
   word       String
   createdAt  DateTime @default(now())
   isFavorite Boolean  @default(false)
+  /// "idiom" for idioms and phrases (multi-word expressions)
+  kind       WordKind @default(word)
 
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -81,6 +92,7 @@ model Word {
 
   @@unique([userId, word])
   @@index([userId, reviewDueAt])
+  @@index([userId, kind])
 }
 
 /// One revision session. Answers are recorded as they happen, so progress
@@ -165,4 +177,18 @@ model DailyArticle {
   engine         String    @default("none")
   extractedAt    DateTime?
   createdAt      DateTime  @default(now())
+}
+
+/// Daily Idioms: five idioms per user per UTC day, stored so they stay the
+/// same all day. `items` = DailyIdiom[] (phrase, meanings, examples, source).
+model DailyIdioms {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// YYYY-MM-DD (UTC)
+  date      String
+  items     Json
+  createdAt DateTime @default(now())
+
+  @@unique([userId, date])
 }

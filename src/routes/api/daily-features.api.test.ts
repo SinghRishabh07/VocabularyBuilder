@@ -5,14 +5,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeFetch, jsonResponse } from "../../test/fakeDb";
 
-const { db, getDailyWord, getDailyArticle } = await vi.hoisted(async () => {
+const { db, getDailyWord, getDailyArticle, getDailyIdioms } = await vi.hoisted(async () => {
 	const { createFakeDb } = await import("../../test/fakeDb");
-	return { db: createFakeDb(), getDailyWord: vi.fn(), getDailyArticle: vi.fn() };
+	return { db: createFakeDb(), getDailyWord: vi.fn(), getDailyArticle: vi.fn(), getDailyIdioms: vi.fn() };
 });
 vi.mock("$lib/prisma", () => ({ prisma: db }));
 vi.mock("$lib/server/dailyWord", async (orig) => ({
 	...(await orig<typeof import("$lib/server/dailyWord")>()),
 	getDailyWord,
+}));
+vi.mock("$lib/server/idioms/daily", async (orig) => ({
+	...(await orig<typeof import("$lib/server/idioms/daily")>()),
+	getDailyIdioms,
 }));
 vi.mock("$lib/server/articles", async (orig) => ({
 	...(await orig<typeof import("$lib/server/articles")>()),
@@ -27,6 +31,10 @@ const wordsRoute = await import("./words/+server");
 const wordRoute = await import("./words/[id]/+server");
 const relationsRoute = await import("./words/[id]/relations/+server");
 const bulkRoute = await import("./lookup/bulk/+server");
+const idiomsRoute = await import("./daily/idioms/+server");
+const { DailyIdiomsUnavailableError } = await import("$lib/server/idioms/daily");
+const { _clearDictionaryCache } = await import("$lib/server/dictionary");
+const { _clearIdiomSearchCache } = await import("$lib/server/idioms/search");
 const { DailyWordUnavailableError } = await import("$lib/server/dailyWord");
 const { ArticleUnavailableError } = await import("$lib/server/articles");
 
@@ -128,6 +136,7 @@ describe("GET /api/lookup", () => {
 			synonyms: ["fortuitous", "lucky", "chance"],
 			antonyms: ["unlucky"],
 			source: "dictionaryapi",
+			kind: "word",
 		});
 	});
 
@@ -259,6 +268,90 @@ describe("POST /api/lookup/bulk", () => {
 	it("returns an empty result (not an error) when nothing valid was sent", async () => {
 		const body = await (await bulkRoute.POST(event({ body: { words: ["123", "!!"] } }))).json();
 		expect(body).toEqual({ results: [], notFound: [], failed: [], invalid: [] });
+	});
+});
+
+describe("idioms in Lookup (GET /api/lookup)", () => {
+	beforeEach(() => {
+		_clearDictionaryCache();
+		_clearIdiomSearchCache();
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+	});
+	const wkEntry = (definition: string, pos = "Verb") => () =>
+		jsonResponse({ en: [{ partOfSpeech: pos, language: "English", definitions: [{ definition }] }] });
+
+	it("looks up an idiom typed exactly, with punctuation", async () => {
+		const fetchFn = fakeFetch([
+			["dictionaryapi.dev", () => jsonResponse({}, 404)],
+			["datamuse", () => jsonResponse([])],
+			["page/definition/no_pain%2C_no_gain", wkEntry("One must endure discomfort to make progress.", "Proverb")],
+		]);
+		const res = await lookupRoute.GET(event({ url: "http://localhost/api/lookup?word=No%20pain%2C%20no%20gain!", fetch: fetchFn }));
+		expect(res.status).toBe(200);
+		expect((await res.json()).data).toMatchObject({
+			word: "no pain, no gain",
+			kind: "idiom",
+			allMeanings: [{ pos: "proverb", definitions: ["One must endure discomfort to make progress."] }],
+		});
+	});
+
+	it("finds the dictionary form of an idiom typed another way", async () => {
+		const fetchFn = fakeFetch([
+			["list=search", () => jsonResponse({ query: { search: [{ title: "leg" }, { title: "pull someone's leg" }] } })],
+			["dictionaryapi.dev/api/v2/entries/en/pull%20someone's%20leg", () =>
+				jsonResponse([{ word: "pull someone's leg", meanings: [{ partOfSpeech: "verb", definitions: [{ definition: "To tease someone." }] }] }])],
+			["dictionaryapi.dev", () => jsonResponse({}, 404)],
+			["datamuse", () => jsonResponse([])],
+			["wiktionary.org/api", () => jsonResponse({}, 404)],
+		]);
+		const res = await lookupRoute.GET(event({ url: "http://localhost/api/lookup?word=pulling%20my%20leg", fetch: fetchFn }));
+		expect(res.status).toBe(200);
+		expect((await res.json()).data).toMatchObject({
+			word: "pull someone's leg",
+			searchedAs: "pulling my leg",
+			kind: "idiom",
+		});
+	});
+
+	it("explains when a phrase isn't found anywhere", async () => {
+		const fetchFn = fakeFetch([
+			["list=search", () => jsonResponse({ query: { search: [] } })],
+			["dictionaryapi.dev", () => jsonResponse({}, 404)],
+			["datamuse", () => jsonResponse([])],
+			["wiktionary.org/api", () => jsonResponse({}, 404)],
+		]);
+		const res = await lookupRoute.GET(event({ url: "http://localhost/api/lookup?word=purple%20monkey%20dishwasher", fetch: fetchFn }));
+		expect(res.status).toBe(404);
+		expect((await res.json()).message).toContain("phrase or idiom");
+	});
+});
+
+describe("GET /api/daily/idioms", () => {
+	beforeEach(() => getDailyIdioms.mockReset());
+
+	it("requires login", async () => {
+		expect((await idiomsRoute.GET(event({ anon: true }))).status).toBe(401);
+	});
+
+	it("returns today's idioms", async () => {
+		getDailyIdioms.mockResolvedValue({ date: "2026-12-02", idioms: [{ phrase: "break the ice" }] });
+		const res = await idiomsRoute.GET(event({}));
+		expect(res.status).toBe(200);
+		expect(res.headers.get("cache-control")).toContain("no-store");
+		expect(getDailyIdioms).toHaveBeenCalledWith("u1", expect.any(Object));
+	});
+
+	it("maps 'nothing available' to 503 and hides unexpected errors", async () => {
+		getDailyIdioms.mockRejectedValueOnce(new DailyIdiomsUnavailableError("Check back tomorrow!"));
+		const res = await idiomsRoute.GET(event({}));
+		expect(res.status).toBe(503);
+		expect(await res.json()).toEqual({ error: "Check back tomorrow!" });
+
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		getDailyIdioms.mockRejectedValueOnce(new Error("db exploded"));
+		const res2 = await idiomsRoute.GET(event({}));
+		expect(res2.status).toBe(500);
+		expect((await res2.json()).error).not.toContain("db");
 	});
 });
 

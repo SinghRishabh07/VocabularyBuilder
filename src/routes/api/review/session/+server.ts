@@ -28,6 +28,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 					error:
 						mode === "relations"
 							? "None of your words have synonyms or antonyms yet. Save a few more words, or try Smart mix."
+							: mode === "idioms"
+								? "You haven't saved any idioms yet. Add some from Daily Idioms or the Lookup box first."
 							: "Add a few words to your collection first — then come back to revise them.",
 				},
 				{ status: 400 },

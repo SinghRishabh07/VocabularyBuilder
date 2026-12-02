@@ -6,6 +6,9 @@ A SvelteKit + Prisma (PostgreSQL) app for building and retaining vocabulary.
   antonyms (dictionary + Datamuse) before saving it to your collection.
 - **Bulk Lookup** (`/bulk-lookup`): paste a list of words, review meanings, examples, synonyms
   and antonyms for all of them, and save the ones you choose in one go.
+- **Daily Idioms** (`/idioms`): five idioms and phrases a day, with meanings and examples.
+  Lookup also accepts idioms ("break the ice", "no pain, no gain") and finds the dictionary form
+  of variants ("pulling my leg" → "pull someone's leg"). Revise has an **Idioms & phrases** quiz.
 - **Word of the Day** (`/word-of-the-day`): one new intermediate-to-advanced word per user per day.
 - **Daily Article** (`/article`): one article a day from a reputable publication, with its
   advanced vocabulary highlighted and ready to save.
@@ -60,6 +63,23 @@ sources in [dictionarySources.ts](src/lib/server/dictionarySources.ts)). No API 
   resolved to the base word's definitions.
 - Cache (in memory, shared by every feature): found 24 h, not found 2 h, errors never cached;
   concurrent lookups of the same word share one request.
+
+## Idioms & phrases
+
+Idioms are stored as vocabulary entries with `Word.kind = "idiom"`; sentence-level idioms and
+proverbs use the `phrase` meaning type (others keep their function: "break the ice" = verb).
+
+- **Lookup**: the dictionary chain handles idioms as typed. If nothing matches a multi-word query,
+  Wiktionary's search API looks for the dictionary form, accepted only when its key words match
+  the query's exactly (filler words like "the", "my", "someone's" and inflections ignored) —
+  [src/lib/server/idioms/search.ts](src/lib/server/idioms/search.ts).
+- **Daily Idioms** (`GET /api/daily/idioms`, `DailyIdioms` table): five per user per UTC day from a
+  curated pool ([idioms/pool.ts](src/lib/server/idioms/pool.ts)), never repeated or already saved;
+  definitions from the dictionaries (curated meaning as fallback); after the pool, more are
+  discovered from Wiktionary's "English idioms" category.
+- **Quiz**: Revise → "Idioms & phrases" (and idioms inside Smart mix): idiom → meaning,
+  meaning → idiom, and "complete the idiom". Wrong options are other idioms (the user's own first,
+  then the curated pool), so it works even with one saved idiom.
 
 ## Synonyms & antonyms
 

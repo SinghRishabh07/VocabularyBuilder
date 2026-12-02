@@ -11,6 +11,7 @@ import {
 	Brain,
 	Sparkles,
 	Newspaper,
+	MessageSquareQuote,
 	ListChecks,
 	ScanText,
 	ChartColumn,
@@ -39,6 +40,7 @@ export const MORE_NAV: NavGroup[] = [
 		label: "Daily",
 		items: [
 			{ href: "/word-of-the-day", label: "Word of the Day", description: "One new word, every day", icon: Sparkles },
+			{ href: "/idioms", label: "Daily Idioms", description: "Five new idioms a day", icon: MessageSquareQuote },
 			{ href: "/article", label: "Daily Article", description: "Read and pick up new words", icon: Newspaper },
 		],
 	},

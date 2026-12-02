@@ -46,6 +46,10 @@ export type SearchResult = {
     antonyms?: string[];
     source?: DictSource;
     baseForm?: string;
+    /** "idiom" for idioms / set phrases */
+    kind?: WordKind;
+    /** When the search was a variant of an idiom ("pulling my leg"), what was typed */
+    searchedAs?: string;
 } | null;
 
 /** Payload sent when adding a word to vocabulary */
@@ -65,6 +69,8 @@ export interface AddWordPayload {
     /** Omit when unknown — the word is then enriched lazily later */
     synonyms?: string[];
     antonyms?: string[];
+    /** Defaults to "word" */
+    kind?: WordKind;
 }
 
 // export interface RecentWord {
@@ -125,7 +131,7 @@ export interface VocabularyWord {
     meanings: {
         id: string;
         dictionaryMeaning: string;
-        type: "noun" | "verb" | "adjective" | "adverb";
+        type: MeaningType;
         personalMeaning: string | null;
         examples: {
             id: string;
@@ -134,6 +140,7 @@ export interface VocabularyWord {
         }[];
     }[];
     isFavorite: boolean;
+    kind: WordKind;
     synonyms: string[];
     antonyms: string[];
     /** false for words saved before synonyms/antonyms existed (not looked up yet) */
@@ -141,6 +148,11 @@ export interface VocabularyWord {
 }
 
 export type PosKey = "noun" | "verb" | "adjective" | "adverb";
+
+/** Stored meaning type: a part of speech, or "phrase" for sentence-level idioms/proverbs */
+export type MeaningType = PosKey | "phrase";
+
+export type WordKind = "word" | "idiom";
 
 /** One vocabulary suggestion from the paragraph analyzer */
 export interface AnalyzedWord {
@@ -191,7 +203,8 @@ export type ReviewActivity =
 export interface ReviewItem {
     wordId: string;
     word: string;
-    pos: PosKey;
+    pos: MeaningType;
+    kind?: WordKind;
     meaning: string;
     activity: ReviewActivity;
     /** MCQ options (meanings for meaning-mcq, words for word/synonym/antonym-mcq) incl. the answer */
@@ -226,7 +239,7 @@ export interface ReviewOverview {
 // ── Daily content ───────────────────────────────────────────
 
 export interface DailyWordMeaning {
-    pos: PosKey;
+    pos: MeaningType;
     definitions: string[];
     examples: string[];
 }
@@ -294,4 +307,21 @@ export interface BulkLookupResponse {
     suggestions?: Record<string, string>;
     /** Dictionary unreachable or rate-limited — can be retried */
     failed: string[];
+}
+
+// ── Idioms ──────────────────────────────────────────────────
+
+export interface DailyIdiom {
+    /** The idiom as it's saved, e.g. "break the ice" */
+    phrase: string;
+    meanings: { pos: MeaningType; definitions: string[] }[];
+    examples: string[];
+    /** "dictionary" = definitions from a dictionary; "curated" = bundled meaning (dictionary unavailable) */
+    source: "dictionary" | "curated";
+}
+
+export interface DailyIdiomsView {
+    /** YYYY-MM-DD (UTC) */
+    date: string;
+    idioms: (DailyIdiom & { inCollection: boolean })[];
 }

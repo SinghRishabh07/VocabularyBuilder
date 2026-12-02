@@ -14,6 +14,7 @@
         ChevronRight,
         Sparkles,
         Newspaper,
+        MessageSquareQuote,
     } from "@lucide/svelte";
     import type {
         SearchResult,
@@ -198,6 +199,7 @@
             })),
             synonyms: searchResult.synonyms,
             antonyms: searchResult.antonyms,
+            kind: searchResult.kind,
         };
 
         isSavingWord = true;
@@ -255,7 +257,7 @@
         </h1>
 
         <form class="mt-3" onsubmit={handleSearch}>
-            <label class="sr-only" for="word-search">Search for a word</label>
+            <label class="sr-only" for="word-search">Search for a word, idiom or phrase</label>
             <div
                 class="flex items-center rounded-2xl border border-white/[0.08] bg-[var(--surface-1)] px-3 shadow-[0_1px_0_rgba(255,255,255,0.04)_inset] transition-[border-color,box-shadow] duration-200 focus-within:border-brand/45 focus-within:ring-1 focus-within:ring-brand/35"
             >
@@ -275,7 +277,7 @@
                     enterkeyhint="search"
                     bind:value={searchQuery}
                     bind:this={searchInput}
-                    placeholder="Type a word…"
+                    placeholder="Type a word, idiom or phrase…"
                     class="min-h-12 flex-1 bg-transparent px-2.5 py-3 text-[15px] text-gray-100 placeholder:text-gray-600 outline-none"
                 />
                 {#if isLoading}
@@ -354,9 +356,17 @@
                         class="mb-4 flex flex-col gap-3 pr-10 sm:flex-row sm:items-center sm:justify-between"
                     >
                         <div class="min-w-0">
-                            <h2 class="text-xl font-semibold capitalize tracking-tight text-white md:text-[1.375rem]">
+                            <h2 class="text-xl font-semibold tracking-tight text-white md:text-[1.375rem] {searchResult.kind === 'idiom' ? 'first-letter:uppercase' : 'capitalize'}">
                                 {searchResult.word}
+                                {#if searchResult.kind === "idiom"}
+                                    <span class="ml-1.5 align-middle rounded-md border border-amber-400/25 bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-200">Idiom</span>
+                                {/if}
                             </h2>
+                            {#if searchResult.searchedAs}
+                                <p class="mt-0.5 text-[12px] text-gray-500">
+                                    Showing the dictionary form of “{searchResult.searchedAs}”
+                                </p>
+                            {/if}
                             {#if searchResult.baseForm}
                                 <p class="mt-0.5 text-[12px] text-gray-500">
                                     Base form:
@@ -513,6 +523,18 @@
                 </span>
             </a>
         </div>
+
+        <a
+            href="/idioms"
+            class="group mt-2.5 flex items-center gap-3 rounded-xl border border-white/[0.06] bg-white/[0.03] p-3 transition-colors hover:border-brand/25 hover:bg-brand/[0.06] touch-manipulation"
+        >
+            <MessageSquareQuote size={18} class="shrink-0 text-brand" strokeWidth={2} aria-hidden="true" />
+            <span class="min-w-0 flex-1">
+                <span class="block text-[14px] font-semibold text-gray-100">Daily idioms</span>
+                <span class="block text-[12px] text-gray-500">Five new idioms and phrases for today</span>
+            </span>
+            <ChevronRight size={16} class="text-gray-600 transition group-hover:text-gray-400" aria-hidden="true" />
+        </a>
 
         <section class="mt-8 md:mt-9">
             <h2 class="text-[1.125rem] font-semibold tracking-tight text-white">

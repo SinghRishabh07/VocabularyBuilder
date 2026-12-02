@@ -24,6 +24,7 @@ export const load: PageServerLoad = async ({ locals }) => {
         word: w.word,
         createdAt: w.createdAt,
         isFavorite: w.isFavorite ?? false,
+        kind: w.kind ?? "word",
         synonyms: w.synonyms ?? [],
         antonyms: w.antonyms ?? [],
         relationsFetched: w.relationsFetchedAt !== null,

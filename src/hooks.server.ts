@@ -15,6 +15,7 @@ const PROTECTED_PREFIXES = [
 	"/word-of-the-day",
 	"/article",
 	"/bulk-lookup",
+	"/idioms",
 ];
 const PROTECTED_API_PREFIXES = [
 	"/api/words",
