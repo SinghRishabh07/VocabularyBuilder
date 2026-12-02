@@ -5,13 +5,13 @@ import type { RequestHandler } from "./$types";
 
 type MeaningPatch = {
 	id: string;
-	type?: "noun" | "verb" | "adjective" | "adverb";
+	type?: "noun" | "verb" | "adjective" | "adverb" | "phrase";
 	personalMeaning?: string | null;
 	personalExample?: string | null;
 	dictionaryMeaning?: string | null;
 };
 
-const VALID_POS = ["noun", "verb", "adjective", "adverb"] as const;
+const VALID_POS = ["noun", "verb", "adjective", "adverb", "phrase"] as const;
 
 function isValidPos(
 	v: unknown,
@@ -72,7 +72,7 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 				if (!exists) continue;
 
 				const meaningData: {
-					type?: "noun" | "verb" | "adjective" | "adverb";
+					type?: "noun" | "verb" | "adjective" | "adverb" | "phrase";
 					personalMeaning?: string | null;
 					dictionaryMeaning?: string | null;
 				} = {};

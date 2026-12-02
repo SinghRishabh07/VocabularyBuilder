@@ -7,6 +7,8 @@ import {
 	lookupWord,
 	lookupWordDetailed,
 	normalizeLookupKey,
+	detectKind,
+	entriesToDetails,
 } from "./dictionary";
 
 afterEach(() => vi.useRealTimers());
@@ -71,6 +73,7 @@ describe("entriesToSearchResult", () => {
 			]),
 		).toEqual({
 			word: "lucid",
+			kind: "word",
 			allMeanings: [{ pos: "adjective", definitions: ["clear", "sane"], examples: ["a lucid explanation"] }],
 		});
 	});
@@ -231,3 +234,25 @@ describe("multi-source lookup", () => {
 		expect(normalizeLookupKey("ICE   Cream")).toBe("ice cream");
 	});
 });
+
+describe("idioms in dictionary results", () => {
+	const e = (word: string, ...meanings: [string, string][]) => [
+		{ word, meanings: meanings.map(([partOfSpeech, definition]) => ({ partOfSpeech, definitions: [{ definition }] })) },
+	];
+
+	it("classifies idioms vs words vs compound nouns", () => {
+		expect(detectKind(e("break the ice", ["verb", "To ease social tension."]))).toBe("idiom");
+		expect(detectKind(e("piece of cake", ["noun", "(idiomatic) Something easy."]))).toBe("idiom");
+		expect(detectKind(e("the ball is in your court", ["phrase", "It's your turn."]))).toBe("idiom");
+		expect(detectKind(e("ice cream", ["noun", "A frozen dessert."]))).toBe("word");
+		expect(detectKind(e("serendipity", ["noun", "A happy accident."]))).toBe("word");
+	});
+
+	it("keeps phrase/proverb senses for idioms but not for single words", () => {
+		const idiom = entriesToDetails(e("no pain, no gain", ["Proverb", "Effort brings results."]), { synonyms: [], antonyms: [] });
+		expect(idiom.meanings).toEqual([{ pos: "phrase", definitions: ["Effort brings results."], examples: [] }]);
+		const word = entriesToDetails(e("wow", ["interjection", "Surprise."]), { synonyms: [], antonyms: [] });
+		expect(word.meanings).toEqual([]);
+	});
+});
+

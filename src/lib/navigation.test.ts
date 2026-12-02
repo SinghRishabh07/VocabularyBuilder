@@ -5,7 +5,7 @@ describe("navigation", () => {
 	it("keeps the primary bar small and puts everything else under More", () => {
 		expect(PRIMARY_NAV.map((i) => i.href)).toEqual(["/dashboard", "/vocabulary", "/revise"]);
 		expect(MORE_ITEMS.map((i) => i.href).sort()).toEqual(
-			["/analyze", "/article", "/bulk-lookup", "/profile", "/progress", "/word-of-the-day"].sort(),
+			["/analyze", "/article", "/bulk-lookup", "/idioms", "/profile", "/progress", "/word-of-the-day"].sort(),
 		);
 		expect(MORE_NAV.every((g) => g.items.length > 0)).toBe(true);
 	});

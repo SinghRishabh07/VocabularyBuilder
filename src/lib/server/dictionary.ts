@@ -5,8 +5,11 @@ import type {
 	PosKey,
 	SearchResult,
 	WordRelations,
+	MeaningType,
+	WordKind,
 } from "$lib/types";
 
+import { isMultiWord, isPhraseLabel } from "$lib/phrases";
 import { IRREGULAR } from "$lib/server/analyzer/text";
 import { DEFAULT_SOURCES, pointerTarget } from "$lib/server/dictionarySources";
 
@@ -71,9 +74,10 @@ export function normalizeLookupKey(word: string): string {
 }
 
 /** Most common pointer target among definitions, if at least half point somewhere. */
-function dominantPointer(entries: DictEntry[]): { target: string | null; pointerOnly: boolean } {
+function dominantPointer(entries: DictEntry[], word: string): { target: string | null; pointerOnly: boolean } {
 	const defs = entries.flatMap((e) => e.meanings.flatMap((m) => m.definitions));
-	const targets = defs.map((d) => pointerTarget(d.definition));
+	const phrase = isMultiWord(word);
+	const targets = defs.map((d) => pointerTarget(d.definition, { phrase }));
 	const counts = new Map<string, number>();
 	for (const t of targets) if (t) counts.set(t, (counts.get(t) ?? 0) + 1);
 	const [target, n] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0] ?? [null, 0];
@@ -114,7 +118,7 @@ async function resolve(
 
 		// Keep the source's own headword unless we asked about a different (base) word
 		let entries = query !== word ? r.entries.map((e) => ({ ...e, word, baseForm: query })) : r.entries;
-		const { target, pointerOnly } = dominantPointer(entries);
+		const { target, pointerOnly } = dominantPointer(entries, word);
 		const headword = entries[0]!.word.toLowerCase();
 		const baseForm =
 			entries[0]!.baseForm ?? (target && target !== headword ? target : undefined) ?? irregularBase;
@@ -199,10 +203,28 @@ export function _clearDictionaryCache() {
  * definitions per part of speech, and the first example (saved with the word
  * and used for fill-in-the-blank revision).
  */
+/**
+ * Is this entry an idiom/phrase (as opposed to a word or a plain compound like
+ * "ice cream")? Multi-word, and either labelled idiomatic, a phrase/proverb,
+ * or used as a verb/adjective/adverb phrase ("break the ice", "under the weather").
+ */
+export function detectKind(entries: DictEntry[]): WordKind {
+	const entry = entries[0];
+	if (!entry || !isMultiWord(entry.word)) return "word";
+	const meanings = entries.flatMap((e) => e.meanings);
+	if (meanings.some((m) => isPhraseLabel(m.partOfSpeech))) return "idiom";
+	if (meanings.some((m) => m.definitions.some((d) => /\bidiom(atic)?\b|\bfigurative(ly)?\b/i.test(d.definition)))) {
+		return "idiom";
+	}
+	// Multi-word nouns are usually compounds; verb/adjective/adverb phrases are idiomatic
+	return meanings.every((m) => m.partOfSpeech.toLowerCase() === "noun") ? "word" : "idiom";
+}
+
 export function entriesToSearchResult(entries: DictEntry[]): NonNullable<SearchResult> {
 	const entry = entries[0]!;
 	return {
 		word: entry.word,
+		kind: detectKind(entries),
 		...(entry.source ? { source: entry.source } : {}),
 		...(entry.baseForm ? { baseForm: entry.baseForm } : {}),
 		allMeanings: entry.meanings.map((m) => ({
@@ -216,13 +238,22 @@ export function entriesToSearchResult(entries: DictEntry[]): NonNullable<SearchR
 	};
 }
 
-/** Group a dictionary entry by part of speech: ≤3 groups, ≤3 definitions/examples each. */
+/**
+ * Group a dictionary entry by part of speech: ≤3 groups, ≤3 definitions/examples each.
+ * Phrase/proverb senses are kept (as "phrase") only for multi-word expressions.
+ */
 export function entriesToDetails(entries: DictEntry[], relations: WordRelations): DailyWordDetails {
-	const byPos = new Map<PosKey, DailyWordMeaning>();
+	const byPos = new Map<MeaningType, DailyWordMeaning>();
+	const multiWord = isMultiWord(entries[0]?.word ?? "");
 	for (const e of entries) {
 		for (const m of e.meanings ?? []) {
-			const pos = m.partOfSpeech?.toLowerCase() as PosKey;
-			if (!VALID_POS.includes(pos)) continue;
+			const label = m.partOfSpeech?.toLowerCase() ?? "";
+			const pos: MeaningType | null = VALID_POS.includes(label as PosKey)
+				? (label as PosKey)
+				: multiWord && isPhraseLabel(label)
+					? "phrase"
+					: null;
+			if (!pos) continue;
 			const group = byPos.get(pos) ?? { pos, definitions: [], examples: [] };
 			for (const d of m.definitions ?? []) {
 				if (d.definition && group.definitions.length < 3) group.definitions.push(d.definition.trim());

@@ -242,7 +242,8 @@ describe("Daily Article — failures and fallbacks", () => {
 		expect(extractVocabulary).toHaveBeenCalledTimes(1);
 
 		// Make the stored attempt look old enough to retry
-		db.dailyArticle.rows[0]!.extractedAt = new Date(Date.now() - 60 * 60 * 1000);
+		// (relative to the test's clock, not the real one — keeps the test date-independent)
+		db.dailyArticle.rows[0]!.extractedAt = new Date(LATER.getTime() - 60 * 60 * 1000);
 		const retried = await getDailyArticle("u1", { now: LATER, fetchFn: feeds() });
 		expect(retried.url).toBe(a.url); // same article
 		expect(retried.engine).toBe("dictionary");

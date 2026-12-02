@@ -71,4 +71,24 @@ describe("saveWordsForUser — synonyms & antonyms", () => {
 		expect(res.failed).toEqual(["broken"]);
 		expect(db.word.rows.map((r) => r.word)).toEqual(["alpha", "gamma"]);
 	});
+
+	it("saves idioms with their kind, phrase meanings and inner punctuation", async () => {
+		const res = await saveWordsForUser("u1", [
+			{
+				word: "No pain, no gain.",
+				kind: "idiom",
+				meanings: [{ pos: "Proverb", definitions: ["Hard work brings results."], examples: ["No pain, no gain!"] }],
+			},
+			{ word: "break the ice", kind: "idiom", meanings: [{ pos: "verb", definitions: ["To ease tension."] }] },
+		]);
+		expect(res.created.map((c) => c.word)).toEqual(["no pain, no gain", "break the ice"]);
+		expect(db.word.rows[0]).toMatchObject({ kind: "idiom", meanings: [{ type: "phrase" }] });
+		expect(db.word.rows[1]).toMatchObject({ kind: "idiom", meanings: [{ type: "verb" }] });
+	});
+
+	it("defaults to kind 'word' (existing callers unchanged)", async () => {
+		await saveWordsForUser("u1", [{ word: "lucid", meanings: [{ pos: "adjective", definitions: ["clear"] }] }]);
+		expect(db.word.rows[0]!.kind).toBe("word");
+	});
 });
+

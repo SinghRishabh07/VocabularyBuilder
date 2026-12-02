@@ -120,6 +120,7 @@ export function createFakeDb() {
 			defaults: () => ({
 				createdAt: new Date(),
 				isFavorite: false,
+				kind: "word",
 				synonyms: [],
 				antonyms: [],
 				relationsFetchedAt: null,
@@ -158,10 +159,14 @@ export function createFakeDb() {
 				publishedAt: null,
 			}),
 		}),
+		dailyIdioms: table({
+			unique: [["userId", "date"]],
+			defaults: () => ({ createdAt: new Date() }),
+		}),
 		user: table(),
 		reviewSession: table({ defaults: () => ({ startedAt: new Date(), answeredCount: 0, correctCount: 0 }) }),
 		reset() {
-			for (const t of [db.word, db.dailyWord, db.dailyArticle, db.user, db.reviewSession]) t.rows.length = 0;
+			for (const t of [db.word, db.dailyWord, db.dailyArticle, db.dailyIdioms, db.user, db.reviewSession]) t.rows.length = 0;
 		},
 	};
 	return db;

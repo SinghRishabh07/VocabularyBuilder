@@ -28,6 +28,9 @@ describe("definition classification", () => {
 		expect(pointerTarget("UK, New Zealand, and India standard spelling of program.")).toBe("program");
 		expect(pointerTarget("Alternative form of catawampus")).toBe("catawampus");
 		expect(pointerTarget("Misspelling of receive.")).toBeNull();
+		// Idioms point at whole idioms
+		expect(pointerTarget("simple past and past participle of spill the beans", { phrase: true })).toBe("spill the beans");
+		expect(pointerTarget("simple past and past participle of spill the beans")).toBe("spill");
 		expect(pointerTarget("The past of a nation shapes its future.")).toBeNull();
 	});
 
@@ -35,6 +38,14 @@ describe("definition classification", () => {
 		expect(isUsableDefinition("thumb |upright=1.35 |Google Trends topic searches")).toBe(false);
 		expect(isUsableDefinition("{{lb|en|obsolete}}")).toBe(false);
 		expect(isUsableDefinition("Excessive pride.")).toBe(true);
+	});
+
+	it("tidies spacing left behind by stripped links", async () => {
+		const r = await wiktionarySource(
+			"piece of cake",
+			fakeFetch([["wiktionary.org", () => jsonResponse({ en: [{ partOfSpeech: "Noun", language: "English", definitions: [{ definition: 'A <a href="/wiki/job">job</a> , task ( easy ) .' }] }] })]]),
+		);
+		expect(r.status === "found" && r.entries[0]!.meanings[0]!.definitions[0]!.definition).toBe("A job, task (easy).");
 	});
 
 	it("dedupes definitions per part of speech, ignoring case and punctuation", () => {

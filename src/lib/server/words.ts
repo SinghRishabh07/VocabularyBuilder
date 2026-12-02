@@ -2,16 +2,16 @@ import { prisma } from "$lib/prisma";
 import { isUniqueViolation } from "$lib/server/daily";
 import { cleanRelations } from "$lib/server/relations";
 import { getVocabularyLevelInfo } from "$lib/server/vocabularyLevel";
-import type { AddWordPayload, PosKey, SaveWordsResponse } from "$lib/types";
+import { toMeaningType } from "$lib/phrases";
+import type { AddWordPayload, MeaningType, SaveWordsResponse } from "$lib/types";
 
-const VALID_POS: PosKey[] = ["noun", "verb", "adjective", "adverb"];
-const MAX_WORD_LEN = 64;
+/** Long enough for idioms and proverbs ("don't count your chickens before they hatch") */
+const MAX_WORD_LEN = 80;
 const MAX_TEXT_LEN = 2000;
 export const MAX_BATCH = 30;
 
-export function toPartOfSpeech(pos: string | undefined | null): PosKey {
-	const normalized = pos?.toLowerCase() as PosKey;
-	return VALID_POS.includes(normalized) ? normalized : "noun";
+export function toPartOfSpeech(pos: string | undefined | null): MeaningType {
+	return toMeaningType(pos);
 }
 
 export function normalizeWord(w: unknown): string | null {
@@ -24,7 +24,8 @@ export function normalizeWord(w: unknown): string | null {
 		.toLowerCase()
 		.replace(/\s+/g, " ");
 	if (!n || n.length > MAX_WORD_LEN) return null;
-	if (!/^\p{L}[\p{L}' .-]*$/u.test(n)) return null;
+	// Letters, plus the punctuation idioms use inside ("no pain, no gain", "don't")
+	if (!/^\p{L}[\p{L}' .,!?-]*$/u.test(n)) return null;
 	return n;
 }
 
@@ -97,6 +98,7 @@ export async function saveWordsForUser(
 				data: {
 					word: p.word,
 					userId,
+					kind: p.kind === "idiom" ? "idiom" : "word",
 					synonyms: rel.synonyms,
 					antonyms: rel.antonyms,
 					relationsFetchedAt: rel.fetched ? new Date() : null,

@@ -61,6 +61,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 				})),
 				synonyms: existingWord.synonyms ?? [],
 				antonyms: existingWord.antonyms ?? [],
+				kind: existingWord.kind,
 			};
 			return json({
 				status: "success",

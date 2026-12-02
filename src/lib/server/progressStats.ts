@@ -5,7 +5,8 @@ export type PartOfSpeechKey = (typeof POS)[number];
 
 export type WordForProgress = {
 	createdAt: Date;
-	meanings: { type: PartOfSpeechKey; id: string }[];
+	/** "phrase" (sentence-level idioms) isn't a part of speech and is left out of the POS breakdown */
+	meanings: { type: PartOfSpeechKey | "phrase"; id: string }[];
 };
 
 export const POS_LIST: PartOfSpeechKey[] = [...POS];
@@ -43,16 +44,20 @@ function startOfWeekSundayUtc(d: Date): Date {
 	return addUtcDays(t, -t.getUTCDay());
 }
 
-function primaryPos(w: WordForProgress): PartOfSpeechKey {
+function primaryPos(w: WordForProgress): PartOfSpeechKey | null {
 	if (!w.meanings.length) return "noun";
-	return [...w.meanings].sort((a, b) => a.id.localeCompare(b.id))[0]!.type;
+	const first = [...w.meanings]
+		.sort((a, b) => a.id.localeCompare(b.id))
+		.find((m): m is { type: PartOfSpeechKey; id: string } => m.type !== "phrase");
+	return first?.type ?? null;
 }
 
 /** Word counts by each word's primary (first by id) part of speech. */
 export function totalsByPrimaryPos(words: WordForProgress[]): Record<PartOfSpeechKey, number> {
 	const acc = emptyCats();
 	for (const w of words) {
-		acc[primaryPos(w)]++;
+		const pos = primaryPos(w);
+		if (pos) acc[pos]++;
 	}
 	return acc;
 }
@@ -65,6 +70,7 @@ export function buildDateIndex(words: WordForProgress[]) {
 		const k = utcDateKey(w.createdAt);
 		countByDate.set(k, (countByDate.get(k) ?? 0) + 1);
 		const pos = primaryPos(w);
+		if (!pos) continue;
 		const byCat = byDateCategory.get(k) ?? {};
 		byCat[pos] = (byCat[pos] ?? 0) + 1;
 		byDateCategory.set(k, byCat);

@@ -35,7 +35,7 @@ const INFLECTION_PREFIX =
 
 const MISSPELLING_RE = /^\s*(?:\([^)]*\)\s*)?(?:common |obsolete |nonstandard |archaic )?(?:misspelling|misconstruction|eye dialect spelling|obsolete spelling|nonstandard spelling|archaic spelling) of ([\p{L}'-]+)/iu;
 const POINTER_RE = new RegExp(
-	`^\\s*(?:\\([^)]*\\)\\s*)?(?:${VARIANT_PREFIX}|${INFLECTION_PREFIX}) of ([\\p{L}'-]+)`,
+	`^\\s*(?:\\([^)]*\\)\\s*)?(?:${VARIANT_PREFIX}|${INFLECTION_PREFIX}) of ([\\p{L}'-]+(?: [\\p{L}'-]+)*)`,
 	"iu",
 );
 
@@ -45,9 +45,13 @@ export function misspellingTarget(definition: string): string | null {
 }
 
 /** "plural of goose" / "simple past of run" / "Commonwealth standard spelling of color" → target word */
-export function pointerTarget(definition: string): string | null {
+export function pointerTarget(definition: string, { phrase = false }: { phrase?: boolean } = {}): string | null {
 	if (misspellingTarget(definition)) return null;
-	return definition.match(POINTER_RE)?.[1]?.toLowerCase() ?? null;
+	const target = definition.match(POINTER_RE)?.[1]?.toLowerCase();
+	if (!target) return null;
+	// Words point at a word ("comparative degree of good and well" → good);
+	// idioms point at an idiom ("simple past of spill the beans")
+	return phrase ? target : target.split(" ")[0]!;
 }
 
 /** Reject wiki/template markup and other non-definitions that leak into some sources. */
@@ -63,6 +67,8 @@ function cleanDefinition(d: string): string {
 		.replace(/\s*\[[^\]]*$/, "") // Datamuse appends "[target's gloss…" (unterminated)
 		.replace(/\.mw-parser-output[^}]*\}/g, "") // leaked TemplateStyles CSS
 		.replace(/\s+/g, " ")
+		.replace(/\s+([,.;:!?)])/g, "$1") // "A job , task" (gaps left by stripped links)
+		.replace(/\(\s+/g, "(")
 		.trim();
 }
 

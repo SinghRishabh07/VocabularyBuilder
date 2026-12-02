@@ -2,6 +2,8 @@ import { prisma } from "$lib/prisma";
 import { splitPersonalNote } from "$lib/personalNoteSplit";
 import { countByDateFromCreatedRows, currentStreak } from "$lib/server/progressStats";
 import { ensureWordRelations } from "$lib/server/relations";
+import { IDIOM_POOL } from "$lib/server/idioms/pool";
+import { PHRASE_FILLER } from "$lib/phrases";
 import {
 	MASTERED_INTERVAL,
 	STRUGGLING_MAX_INTERVAL,
@@ -9,11 +11,12 @@ import {
 	weaknessScore,
 	type PriorityInput,
 } from "$lib/server/srs";
-import type { PosKey, ReviewActivity, ReviewItem, ReviewOverview } from "$lib/types";
+import type { MeaningType, ReviewActivity, ReviewItem, ReviewOverview, WordKind } from "$lib/types";
 
 /** smart = mixed activities · flashcards = recall only · relations = synonyms & antonyms */
-export type ReviewMode = "smart" | "flashcards" | "relations";
-export const REVIEW_MODES: readonly ReviewMode[] = ["smart", "flashcards", "relations"];
+/** smart = mixed · flashcards = recall only · relations = synonyms & antonyms · idioms = idioms & phrases only */
+export type ReviewMode = "smart" | "flashcards" | "relations" | "idioms";
+export const REVIEW_MODES: readonly ReviewMode[] = ["smart", "flashcards", "relations", "idioms"];
 export const SESSION_SIZES = [5, 10, 20] as const;
 const NEW_WORDS_PER_SESSION = 4;
 const MIN_WORDS_FOR_MCQ = 4;
@@ -191,20 +194,84 @@ function pickRelationKind(d: { synonyms: string[]; antonyms: string[] }): Relati
 	return kinds[Math.floor(Math.random() * kinds.length)]!;
 }
 
+// ── Idiom questions ──────────────────────────────────────
+
+export type IdiomActivity = "meaning-mcq" | "word-mcq" | "fill-blank";
+type IdiomPair = { phrase: string; meaning: string };
+
+/**
+ * Blank out one key word of an idiom: "spill the beans" → "spill the _____" (beans).
+ * Filler words (the, my, someone's…) are never blanked. Null if nothing suitable.
+ */
+export function idiomBlank(phrase: string, rand: () => number = Math.random): { cloze: string; answerForm: string } | null {
+	const words = phrase.split(" ");
+	const keys = words
+		.map((w, i) => ({ w: w.replace(/[^\p{L}'-]/gu, ""), i }))
+		.filter(({ w }) => w.length >= 3 && !PHRASE_FILLER.has(w.toLowerCase()));
+	if (words.length < 2 || !keys.length) return null;
+	// Prefer the more distinctive (longer) words
+	keys.sort((a, b) => b.w.length - a.w.length);
+	const pick = keys[Math.floor(rand() * Math.min(2, keys.length))]!;
+	const cloze = words.map((w, i) => (i === pick.i ? w.replace(pick.w, "_____") : w)).join(" ");
+	return { cloze, answerForm: pick.w };
+}
+
+/**
+ * Build one idiom question. Wrong options come from other idioms (the user's
+ * own first, then the curated pool), never from plain words.
+ */
+export function buildIdiomQuestion(
+	target: IdiomPair,
+	activity: IdiomActivity,
+	distractorTiers: IdiomPair[][],
+	rand: () => number = Math.random,
+): { activity: IdiomActivity; options?: string[]; cloze?: string; answerForm?: string } | null {
+	if (activity === "fill-blank") {
+		const blank = idiomBlank(target.phrase, rand);
+		return blank ? { activity, ...blank } : null;
+	}
+	const seenPhrases = new Set([target.phrase.toLowerCase()]);
+	const seenMeanings = new Set([target.meaning.toLowerCase()]);
+	const wrong: IdiomPair[] = [];
+	for (const d of distractorTiers.flatMap((t) => shuffleWith(t, rand))) {
+		if (wrong.length >= 3) break;
+		const p = d.phrase.toLowerCase();
+		const m = d.meaning.toLowerCase();
+		if (seenPhrases.has(p) || seenMeanings.has(m)) continue;
+		seenPhrases.add(p);
+		seenMeanings.add(m);
+		wrong.push(d);
+	}
+	if (wrong.length < 3) return null;
+	const options =
+		activity === "meaning-mcq"
+			? [target.meaning, ...wrong.map((w) => truncate(w.meaning))]
+			: [target.phrase, ...wrong.map((w) => w.phrase)];
+	return { activity, options: shuffleWith(options, rand) };
+}
+
+export function chooseIdiomActivity(rand: () => number = Math.random): IdiomActivity {
+	const all: IdiomActivity[] = ["meaning-mcq", "word-mcq", "fill-blank"];
+	return all[Math.floor(rand() * all.length)]!;
+}
+
+const CURATED_IDIOMS: IdiomPair[] = IDIOM_POOL.map((p) => ({ phrase: p.phrase, meaning: p.meaning }));
+
 type Detail = {
 	id: string;
 	word: string;
+	kind: WordKind;
 	synonyms: string[];
 	antonyms: string[];
 	meanings: {
-		type: PosKey;
+		type: MeaningType;
 		dictionaryMeaning: string | null;
 		personalMeaning: string | null;
 		examples: { dictionaryExample: string | null; personalExample: string | null }[];
 	}[];
 };
 
-function primaryMeaning(d: Detail): { pos: PosKey; meaning: string } | null {
+function primaryMeaning(d: Detail): { pos: MeaningType; meaning: string } | null {
 	for (const m of d.meanings) {
 		const text = m.dictionaryMeaning?.trim() || splitPersonalNote(m.personalMeaning).body.trim();
 		if (text) return { pos: m.type, meaning: truncate(text) };
@@ -265,6 +332,7 @@ export async function buildSession(
 		where: {
 			userId,
 			meanings: { some: {} },
+			...(mode === "idioms" ? { kind: "idiom" as const } : {}),
 			...(mode === "relations"
 				? { OR: [{ synonyms: { isEmpty: false } }, { antonyms: { isEmpty: false } }] }
 				: {}),
@@ -300,6 +368,7 @@ export async function buildSession(
 		select: {
 			id: true,
 			word: true,
+			kind: true,
 			synonyms: true,
 			antonyms: true,
 			meanings: {
@@ -318,8 +387,12 @@ export async function buildSession(
 	// Pool of (word, meaning) pairs to draw wrong options from
 	const pool = details
 		.map((d) => ({ id: d.id, word: d.word, pm: primaryMeaning(d) }))
-		.filter((p): p is { id: string; word: string; pm: { pos: PosKey; meaning: string } } => !!p.pm);
+		.filter((p): p is { id: string; word: string; pm: { pos: MeaningType; meaning: string } } => !!p.pm);
 	const canMcq = pool.length >= MIN_WORDS_FOR_MCQ;
+	const savedIdioms: IdiomPair[] = details
+		.filter((d) => d.kind === "idiom")
+		.map((d) => ({ phrase: d.word, meaning: primaryMeaning(d)?.meaning ?? "" }))
+		.filter((p) => p.meaning);
 
 	const items: ReviewItem[] = [];
 	for (const { c, reason } of picked) {
@@ -330,8 +403,23 @@ export async function buildSession(
 		let activity: ReviewActivity =
 			mode === "flashcards" ? "flashcard" : chooseActivity(c, reason, canMcq, Boolean(cloze));
 
+		// Idioms get idiom-specific questions (except in plain flashcard mode)
+		let idiomQ: ReturnType<typeof buildIdiomQuestion> = null;
+		if (d.kind === "idiom" && mode !== "flashcards") {
+			const target = { phrase: d.word, meaning: pm.meaning };
+			const tiers = [savedIdioms.filter((p) => p.phrase !== d.word), CURATED_IDIOMS];
+			// Try the chosen activity first, then the others (e.g. a two-word idiom may have no good blank)
+			const first = chooseIdiomActivity();
+			for (const a of [first, ...(["meaning-mcq", "word-mcq", "fill-blank"] as const).filter((x) => x !== first)]) {
+				idiomQ = buildIdiomQuestion(target, a, tiers);
+				if (idiomQ) break;
+			}
+			if (idiomQ) activity = idiomQ.activity;
+			else activity = "flashcard";
+		}
+
 		let relationQ: { answer: string; options: string[] } | null = null;
-		const kind = pickRelationKind(d);
+		const kind = d.kind === "idiom" ? null : pickRelationKind(d);
 		if (kind && (mode === "relations" || (mode === "smart" && Math.random() < RELATION_CHANCE))) {
 			relationQ = buildRelationQuestion(d, kind, relationDistractors(d, details));
 			if (relationQ) activity = kind;
@@ -348,12 +436,19 @@ export async function buildSession(
 			meaning: pm.meaning,
 			activity,
 			reason,
+			kind: d.kind,
 			example: cloze?.example ?? anyExample(d),
 		};
 		if (d.synonyms.length) item.synonyms = d.synonyms.slice(0, 6);
 		if (d.antonyms.length) item.antonyms = d.antonyms.slice(0, 6);
 
-		if (relationQ) {
+		if (idiomQ) {
+			if (idiomQ.options) item.options = idiomQ.options;
+			if (idiomQ.cloze) {
+				item.cloze = idiomQ.cloze;
+				item.answerForm = idiomQ.answerForm;
+			}
+		} else if (relationQ) {
 			item.answer = relationQ.answer;
 			item.options = relationQ.options;
 		} else if (activity === "meaning-mcq" || activity === "word-mcq") {

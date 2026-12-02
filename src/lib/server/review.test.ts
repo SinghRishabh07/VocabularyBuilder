@@ -7,7 +7,7 @@ const { db, ensureWordRelations } = await vi.hoisted(async () => {
 vi.mock("$lib/prisma", () => ({ prisma: db }));
 vi.mock("$lib/server/relations", () => ({ ensureWordRelations }));
 
-const { buildRelationQuestion, buildSession, relationDistractors } = await import("./review");
+const { buildRelationQuestion, buildSession, relationDistractors, idiomBlank, buildIdiomQuestion } = await import("./review");
 
 const target = {
 	word: "benevolent",
@@ -150,3 +150,119 @@ describe("buildSession with synonyms & antonyms", () => {
 		expect(items.every((i) => i.activity === "flashcard")).toBe(true);
 	});
 });
+
+describe("idiom questions", () => {
+	const fixed = (v: number) => () => v;
+
+	it("blanks a key word, never a filler word", () => {
+		for (let i = 0; i < 20; i++) {
+			const b = idiomBlank("spill the beans")!;
+			expect(["spill", "beans"]).toContain(b.answerForm);
+			expect(b.cloze.split(" ")).toContain("_____");
+			expect(b.cloze.replace("_____", b.answerForm)).toBe("spill the beans");
+		}
+		expect(idiomBlank("pull someone's leg", fixed(0))!.answerForm).toBe("pull"); // "someone's" is filler
+		expect(idiomBlank("no pain, no gain", fixed(0))).toEqual({ cloze: "no _____, no gain", answerForm: "pain" });
+		expect(idiomBlank("serendipity")).toBeNull();
+	});
+
+	const target = { phrase: "break the ice", meaning: "to make people feel more relaxed" };
+	const others = [
+		{ phrase: "spill the beans", meaning: "to reveal a secret" },
+		{ phrase: "hit the sack", meaning: "to go to bed" },
+		{ phrase: "call it a day", meaning: "to stop working" },
+		{ phrase: "bite the bullet", meaning: "to do something unpleasant" },
+	];
+
+	it("meaning question: options are idiom meanings incl. the right one", () => {
+		const q = buildIdiomQuestion(target, "meaning-mcq", [others])!;
+		expect(q.options).toHaveLength(4);
+		expect(q.options).toContain(target.meaning);
+		for (const o of q.options!) expect(others.map((x) => x.meaning).concat(target.meaning)).toContain(o);
+	});
+
+	it("which-idiom question: options are other idioms", () => {
+		const q = buildIdiomQuestion(target, "word-mcq", [others])!;
+		expect(q.options).toContain("break the ice");
+		expect(new Set(q.options).size).toBe(4);
+	});
+
+	it("never uses the idiom itself (or a same-meaning duplicate) as a wrong option", () => {
+		const q = buildIdiomQuestion(
+			target,
+			"word-mcq",
+			[[target, { phrase: "break the ice!", meaning: target.meaning }, ...others.slice(0, 2)]],
+		);
+		expect(q).toBeNull(); // only two safe distractors
+	});
+
+	it("uses the user's own idioms first, then the curated pool", () => {
+		for (let i = 0; i < 10; i++) {
+			const q = buildIdiomQuestion(target, "word-mcq", [others.slice(0, 3), [{ phrase: "curated idiom", meaning: "x" }]])!;
+			expect(q.options).not.toContain("curated idiom");
+		}
+	});
+});
+
+describe("buildSession — idioms & phrases mode", () => {
+	beforeEach(async () => {
+		db.reset();
+		ensureWordRelations.mockReset().mockResolvedValue(new Map());
+		await addWord("laconic", { synonyms: ["terse"], antonyms: ["verbose"] });
+	});
+
+	async function addIdiom(phrase: string, meaning: string, type = "verb") {
+		return db.word.create({
+			data: {
+				userId: "u1",
+				word: phrase,
+				kind: "idiom",
+				meanings: [{ type, dictionaryMeaning: meaning, personalMeaning: null, examples: [] }],
+			},
+		});
+	}
+
+	it("quizzes only idioms, with idiom-specific questions", async () => {
+		await addIdiom("break the ice", "to make people feel more relaxed");
+		await addIdiom("spill the beans", "to reveal a secret");
+		await addIdiom("no pain, no gain", "hard work is needed for success", "phrase");
+		const items = await buildSession("u1", "idioms", 10);
+		expect(items.map((i) => i.word).sort()).toEqual(["break the ice", "no pain, no gain", "spill the beans"]);
+		for (const i of items) {
+			expect(i.kind).toBe("idiom");
+			expect(["meaning-mcq", "word-mcq", "fill-blank"]).toContain(i.activity);
+			if (i.activity === "fill-blank") {
+				expect(i.cloze).toContain("_____");
+				expect(i.cloze!.replace("_____", i.answerForm!)).toBe(i.word);
+			} else {
+				expect(i.options).toHaveLength(4);
+				expect(i.options).toContain(i.activity === "meaning-mcq" ? i.meaning : i.word);
+			}
+		}
+	});
+
+	it("works with a single saved idiom (wrong options come from the curated pool)", async () => {
+		await addIdiom("break the ice", "to make people feel more relaxed");
+		const spy = vi.spyOn(Math, "random").mockReturnValue(0.4); // → "word-mcq"
+		const [item] = await buildSession("u1", "idioms", 5);
+		spy.mockRestore();
+		expect(item!.activity).toBe("word-mcq");
+		expect(item!.options).toHaveLength(4);
+		expect(item!.options).not.toContain("laconic"); // never plain words
+	});
+
+	it("returns nothing when no idioms are saved", async () => {
+		expect(await buildSession("u1", "idioms", 10)).toEqual([]);
+	});
+
+	it("smart mode gives idioms idiom questions, never synonym questions", async () => {
+		await addIdiom("break the ice", "to make people feel more relaxed");
+		db.word.rows.find((r) => r.word === "break the ice")!.synonyms = ["socialize"];
+		const spy = vi.spyOn(Math, "random").mockReturnValue(0.1);
+		const items = await buildSession("u1", "smart", 10);
+		spy.mockRestore();
+		const idiom = items.find((i) => i.word === "break the ice")!;
+		expect(["meaning-mcq", "word-mcq", "fill-blank"]).toContain(idiom.activity);
+	});
+});
+

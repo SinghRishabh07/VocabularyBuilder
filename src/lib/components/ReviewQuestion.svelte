@@ -25,6 +25,9 @@
     let inputEl: HTMLInputElement | null = $state(null);
 
     let activity = $derived(retry ? "flashcard" : item.activity);
+    let isIdiom = $derived(item.kind === "idiom");
+    /** Idioms keep their natural casing; single words are title-cased */
+    let wordCase = $derived(isIdiom ? "first-letter:uppercase" : "capitalize");
     let isRelation = $derived(activity === "synonym-mcq" || activity === "antonym-mcq");
     let isMcq = $derived(activity === "meaning-mcq" || activity === "word-mcq" || isRelation);
     let answer = $derived(
@@ -163,7 +166,7 @@
 
     {#if activity === "flashcard"}
         <div class="flex flex-col items-center py-4 text-center">
-            <h2 class="text-[1.75rem] font-semibold capitalize tracking-tight text-white">
+            <h2 class="text-[1.75rem] font-semibold tracking-tight text-white {wordCase}">
                 {item.word}
             </h2>
             <span
@@ -242,13 +245,13 @@
             </h2>
             <p class="mt-1 text-[13px] leading-relaxed text-gray-500">{item.meaning}</p>
         {:else if activity === "meaning-mcq"}
-            <p class="text-[13px] text-gray-500">What does this word mean?</p>
-            <h2 class="mt-1 text-[1.5rem] font-semibold capitalize tracking-tight text-white">
+            <p class="text-[13px] text-gray-500">{isIdiom ? "What does this idiom mean?" : "What does this word mean?"}</p>
+            <h2 class="mt-1 text-[1.5rem] font-semibold tracking-tight text-white {wordCase}">
                 {item.word}
                 <span class="ml-1 align-middle text-[11px] font-semibold uppercase tracking-wide text-brand">{item.pos}</span>
             </h2>
         {:else}
-            <p class="text-[13px] text-gray-500">Which word matches this meaning?</p>
+            <p class="text-[13px] text-gray-500">{isIdiom ? "Which idiom matches this meaning?" : "Which word matches this meaning?"}</p>
             <p class="mt-1.5 text-[16px] leading-relaxed text-gray-100">
                 <span class="mr-1 text-[11px] font-semibold uppercase tracking-wide text-brand">{item.pos}</span>
                 {item.meaning}
@@ -276,13 +279,13 @@
                                 {i + 1}
                             {/if}
                         </span>
-                        <span class={activity === "word-mcq" || isRelation ? "font-semibold capitalize" : ""}>{option}</span>
+                        <span class={activity === "word-mcq" || isRelation ? `font-semibold ${wordCase}` : ""}>{option}</span>
                     </button>
                 </li>
             {/each}
         </ul>
     {:else if activity === "fill-blank"}
-        <p class="text-[13px] text-gray-500">Fill in the missing word</p>
+        <p class="text-[13px] text-gray-500">{isIdiom ? "Complete the idiom" : "Fill in the missing word"}</p>
         <p class="mt-2 text-[16px] leading-relaxed text-gray-100">{item.cloze}</p>
         <p class="mt-2 text-[13px] text-gray-500">
             <span class="text-[11px] font-semibold uppercase tracking-wide text-brand">{item.pos}</span>
@@ -358,12 +361,12 @@
                 {:else if isRelation}
                     Not quite. It's <span class="capitalize">{answer}</span>
                 {:else}
-                    Not quite. It's <span class="capitalize">{item.answerForm ?? item.word}</span>
+                    Not quite. It's <span class={item.answerForm ? "" : wordCase}>{item.answerForm ?? item.word}</span>
                 {/if}
             </p>
             {#if !wasCorrect || activity === "word-mcq" || activity === "fill-blank" || isRelation}
                 <p class="mt-1 text-[13px] leading-relaxed text-gray-300">
-                    <span class="font-semibold capitalize text-white">{item.word}</span>: {item.meaning}
+                    <span class="font-semibold text-white {wordCase}">{item.word}</span>: {item.meaning}
                 </p>
             {/if}
             {#if isRelation && (item.synonyms?.length || item.antonyms?.length)}

@@ -9,6 +9,7 @@
         { value: "verb" as const, label: "Verb" },
         { value: "adjective" as const, label: "Adj" },
         { value: "adverb" as const, label: "Adv" },
+        { value: "phrase" as const, label: "Phrase" },
     ];
 
     const SOFT_CHAR_GUIDE = 400;

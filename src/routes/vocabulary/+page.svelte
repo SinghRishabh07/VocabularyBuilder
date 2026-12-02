@@ -6,6 +6,7 @@
         X,
         Pencil,
         ChevronRight,
+        MessageSquareQuote,
     } from "@lucide/svelte";
     import { invalidateAll } from "$app/navigation";
     import type { VocabularyWord } from "$lib/types";
@@ -25,6 +26,7 @@
     let searchQuery = $state("");
     let selectedLetter = $state("All");
     let showFavoritesOnly = $state(false);
+    let showIdiomsOnly = $state(false);
     let selectedWord = $state<VocabularyWord | null>(null);
     let wordToEdit = $state<VocabularyWord | null>(null);
     let deleteModalOpen = $state(false);
@@ -51,7 +53,8 @@
                 selectedLetter === "All" ||
                 w.word.toLowerCase().startsWith(selectedLetter.toLowerCase());
             const matchesFavorite = showFavoritesOnly ? w.isFavorite : true;
-            return matchesSearch && matchesLetter && matchesFavorite;
+            const matchesIdiom = showIdiomsOnly ? w.kind === "idiom" : true;
+            return matchesSearch && matchesLetter && matchesFavorite && matchesIdiom;
         });
         return result.sort((a, b) => sortCompare(sortValue, a, b));
     });
@@ -276,6 +279,17 @@
                 />
                 Favorites
             </button>
+            <button
+                type="button"
+                onclick={() => (showIdiomsOnly = !showIdiomsOnly)}
+                aria-pressed={showIdiomsOnly}
+                class="inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12px] font-medium transition-colors duration-150 active:scale-[0.98] touch-manipulation {chipClass(
+                    showIdiomsOnly,
+                )}"
+            >
+                <MessageSquareQuote size={13} strokeWidth={2} aria-hidden="true" />
+                Idioms
+            </button>
         </div>
 
         <!-- Alphabet: horizontal scroll -->
@@ -315,9 +329,14 @@
                                 class="flex items-center gap-2"
                             >
                                 <span
-                                    class="truncate text-[15px] font-semibold capitalize tracking-tight text-gray-100"
+                                    class="truncate text-[15px] font-semibold tracking-tight text-gray-100 {item.kind === 'idiom'
+                                        ? 'first-letter:uppercase'
+                                        : 'capitalize'}"
                                     >{item.word}</span
                                 >
+                                {#if item.kind === "idiom"}
+                                    <span class="shrink-0 rounded border border-amber-400/20 bg-amber-400/10 px-1 py-px text-[9px] font-semibold uppercase tracking-wide text-amber-200">Idiom</span>
+                                {/if}
                                 {#if item.isFavorite}
                                     <Heart
                                         size={12}
